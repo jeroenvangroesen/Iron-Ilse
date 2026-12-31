@@ -5,7 +5,7 @@ import {drawRailPier} from './pier.js'
 import {freightScene} from './freight.js'
 import {activeShip,railSites,railClock,freightCount,vessels,launchShip,buildTime,family,population,wallEdges,pay} from './rules.js'
 import {islands,factions,discoveries,researchPrice,learn,fortify,edgeCost,sampleVillage,reach,createBattle,stepBattle,bombard,settle} from './campaign.js?v=071'
-import {soldier,drawCamp,villageSoldier} from './camp.js?v=071'
+import {soldier,drawCamp,villageSoldier} from './camp.js?v=071b'
 import {walkingRoute,walk,cartTrip} from './walking.js?v=071'
 import {units,graduate,output,workplace,finishTestBuild,plots,plotCount,islandScale,harborAtScale,capacity,train,housing,fresh,unlocked,requirement,duration,cells,advance,rates,free,names,resources,cap,order,price} from './rules.js'
 import {save,load,parse} from './storage.js'
@@ -40,7 +40,23 @@ images[24]=images[22]
 images[23]=images[21]
 images[22]=images[20]
 images[21]=images[19]
-images[19]=uniform(images[15],'grayscale(.72) contrast(1.24) brightness(1.15)')
+// In the steel era give the gold armour a cooler finish without bleaching
+// the blue cloth, skin or shadows with a whole-sheet contrast filter.
+function steelUniform(source){
+ const sheet=uniform(source,'none')
+ const g=sheet.getContext('2d')
+ const surface=g.getImageData(0,0,sheet.width,sheet.height),p=surface.data
+ for(let i=0;i<p.length;i+=4){
+  const r=p[i],green=p[i+1],b=p[i+2]
+  if(!p[i+3]||r<green||green<b||green<55)continue
+  const metal=Math.min(.92,Math.max(0,(green-.45*r)/48),(green-b)/43)
+  const l=.28*r+.62*green+.1*b
+  p[i]+=metal*(l*.91-r);p[i+1]+=metal*(l-green);p[i+2]+=metal*(l*1.12-b)
+ }
+ g.putImageData(surface,0,0)
+ return sheet
+}
+images[19]=steelUniform(images[15])
 images[20]=uniform(images[14],'hue-rotate(135deg)')
 const emblems=[
  [2,3,136,124],[143,4,132,121],[280,1,130,130],[412,10,138,111],
@@ -970,9 +986,9 @@ function animateSite(b,x,y,t){
  if(b.type===6){
   const sheet=images[hall>=11?19:hall>=6?15:14]
   soldier(ctx,sheet,3,1,x+51,y+26,37)
-  if(s.troops[1])soldier(ctx,sheet,1,Math.floor(t*2)%4,x-59,y+28,34)
-  if(s.troops[0])soldier(ctx,sheet,0,Math.floor(t*2)%4,x-36,y+54,33)
-  for(let i=0;i<Math.min(3,s.troops[2]);i++)soldier(ctx,sheet,2,Math.floor(t*7)%4,x+38*i-29+Math.sin(t)*22,y+76,34,Math.cos(t)>0?1:-1)
+  if(s.troops[1])soldier(ctx,sheet,1,Math.floor(t*2)%4,x-59,y+19,34)
+  if(s.troops[0])soldier(ctx,sheet,0,Math.floor(t*2)%4,x-55,y+45,33)
+  for(let i=0;i<Math.min(3,s.troops[2]);i++)soldier(ctx,sheet,2,Math.floor(t*7)%4,x+28*i-18+Math.sin(t)*10,y+47,34,Math.cos(t)>0?1:-1)
  }
  if(b.type>=9&&b.type<=12){
   const i=b.type-9

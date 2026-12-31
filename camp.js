@@ -1,6 +1,18 @@
 // The figures share foot lines across both equipment sets.
 const columns=[[0,307,615,927,1254],[0,300,615,925,1254],[0,304,620,927,1254],[0,295,560,933,1254]]
 const lines=[0,303,624,945,1254]
+const marchSheets=new WeakMap()
+function smallUniform(sheet){
+ if(!marchSheets.has(sheet)){
+  const c=document.createElement('canvas')
+  c.width=c.height=418
+  const g=c.getContext('2d')
+  g.imageSmoothingQuality='high'
+  g.drawImage(sheet,0,0,418,418)
+  marchSheets.set(sheet,c)
+ }
+ return marchSheets.get(sheet)
+}
 export function soldier(g,sheet,row,col,x,y,size,face=1){
  const left=columns[row][col],top=lines[row]
  const width=columns[row][col+1]-left,height=lines[row+1]-top
@@ -11,7 +23,9 @@ export function soldier(g,sheet,row,col,x,y,size,face=1){
  g.fillStyle='#65351755';g.fill()
  const anchor=row===0?[141,152,115,128][col]:row===1?138:width/2
  const trim=row===0&&col===3?54:0
- g.drawImage(sheet,left,top+trim,width,height-trim,-anchor,trim-height,width,height-trim)
+ const small=size<=68
+ const k=small?1/3:1
+ g.drawImage(small?smallUniform(sheet):sheet,k*left,k*(top+trim),k*width,k*(height-trim),-anchor,trim-height,width,height-trim)
  g.restore()
 }
 function range(g,sheet,row,x,y,end,size,t){
