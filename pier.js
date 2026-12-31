@@ -142,20 +142,20 @@ function makeRailPier({stops,points,dock}){
    disk(i,y+height+2,1.1,1,'#e7b874')
   }
  }
- platform(-101,-64,166,63)
- platform(-101,-20,282,40)
+ platform(-101,-70,195,70)
+ platform(-101,-20,282,43)
  const clear=(x,y)=>!approach.some(p=>Math.hypot(p.x-x,p.y-y)<23)
- for(const x of [-96,-45,10,79,128,175])if(clear(x,12))post(x,12,37,true)
- for(const x of [-95,-42,9,59])if(clear(x,-69))post(x,-69,20,true)
+ for(const x of [-96,-45,10,79,128,175])if(clear(x,18))post(x,18,33,true)
+ for(const x of [-95,-42,9,86])if(clear(x,-72))post(x,-72,20,true)
  // Iron hardware and hawsers on the unloaded side of the quay.
- for(const x of [-35,12])if(clear(x,-48)){
+ for(const x of [-38,-15])if(clear(x,-54)){
   for(let i=0;i<4;i++){
-   g.beginPath();g.ellipse(x,-48-i*.9,8,4.4,0,0,Math.PI*2)
+   g.beginPath();g.ellipse(x,-54-i*.9,8,4.4,0,0,Math.PI*2)
    g.strokeStyle=i%2?'#dca95e':'#654021';g.lineWidth=1.5;g.stroke()
   }
  }
  // Stowed cargo against the back wall, clear of the active lift.
- if(clear(39,-45))for(const [x,y] of [[46,-42],[30,-36],[43,-50]]){
+ if(clear(53,-55))for(const [x,y] of [[55,-60],[37,-55],[57,-50]]){
   disk(x+3,y+1,12,4,'#3a1c0c60')
   box(x-8,y-15,17,16,'#41230e');box(x-7,y-14,13,14,'#885021')
   box(x-7,y-3,13,2,'#d29652');box(x-7,y-14,13,2,'#ffc980')

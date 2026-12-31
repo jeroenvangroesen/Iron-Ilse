@@ -1,5 +1,5 @@
-import {railSlope,localRail} from './railway.js?v=071'
-import {freightCount} from './rules.js'
+import {railSlope,localRail} from './railway.js?v=080'
+import {freightCount} from './rules.js?v=080'
 
 // World dimensions match the Blender models, not the current screen size.
 const rise=Math.sqrt(1-railSlope**2)
@@ -79,6 +79,15 @@ function dockFloor(g,site){
  const {mast,pad}=site
  // Stone footings and a timber loading apron remain after the train leaves.
  const x=pad.x,y=pad.y
+ if(site.index!==3){
+  g.save()
+  g.scale(1,railSlope)
+  g.lineCap='round'
+  for(const [color,width] of [['#6441224a',39],['#ab854fa8',32],['#c7a67099',24]]){
+   freightLine(g,mast.x,mast.y/railSlope,x,y/railSlope,width,color)
+  }
+  g.restore()
+ }
  g.save();g.translate(x,y)
  g.fillStyle='#37241866';g.fillRect(-21,-10,45,27)
  g.fillStyle='#482717';g.fillRect(-21,-13,42,26)
@@ -86,16 +95,24 @@ function dockFloor(g,site){
   const u=-20+i*5.8
   g.fillStyle=i%2?'#9e572a':'#b97336';g.fillRect(u,-13,5.4,23)
   g.fillStyle='#ebad5d';g.fillRect(u,-13,.7,22)
+  g.fillStyle='#4724106b';g.fillRect(u+2,-9+i%3,.64,9+i%4)
+  g.fillStyle='#f0bd6888';g.fillRect(u+3.5,2-i%4,.61,6)
   g.fillStyle='#42241b';g.fillRect(u+2,7,1.3,1.3);g.fillRect(u+2,-12,1.3,1.3)
  }
+ g.fillStyle='#dca660';g.fillRect(-21,9,42,1)
  for(const u of [-18,13]){
   g.fillStyle='#43404a';g.fillRect(u,-14,3,28)
   g.fillStyle='#bb9b69';g.fillRect(u,-14,.8,25)
+  for(const v of [-10,7])railOval(g,u+1.6,v,1.1,.85,'#d7ad72')
  }
  g.restore()
  railOval(g,mast.x+3,mast.y+2,20,10,'#2314065c')
  railOval(g,mast.x,mast.y,16,9,'#694633')
  railOval(g,mast.x,mast.y-2,16,9,'#bd9863')
+ for(let i=0;i<10;i++){
+  const a=i*Math.PI/5
+  railOval(g,mast.x+14.5*Math.cos(a),mast.y-2+8*Math.sin(a),1.1,.72,'#78502f')
+ }
 }
 function jib(g,sheet,site,state){
  const {mast}=site,{hook}=state
@@ -111,7 +128,7 @@ function jib(g,sheet,site,state){
  railImage(g,sheet,52,39,0)
  g.restore()
  for(const n of [-1,1]){
-  const bx=x+ux*81,by=y+uy*81
+  const bx=x+ux*109,by=y+uy*109
   freightLine(g,x+n*3,y-15,bx,by-3,1.05,'#372726')
   freightLine(g,x+n*3,y-15,x-ux*15,y-uy*15,1.05,'#483334')
  }
@@ -157,7 +174,10 @@ export function freightScene(g,sheet,rail,state,level,t){
   const crane=craneState(site,state.a)
   count+=crane.onCar
   const {mast,pad,berth}=site
-  dockFloor(g,site)
+  // An enclosed yard has its loading bay on the front of the workshop.
+  // Paint that platform over the facade and underneath its mast and goods.
+  if(site.attached)parts.push({y:Math.min(mast.y,pad.y)-.1,draw:()=>dockFloor(g,site)})
+  else dockFloor(g,site)
   parts.push({y:mast.y,draw:()=>railImage(g,sheet,51,mast.x,mast.y)})
   parts.push({y:pad.y+2,draw:()=>{
    for(let i=0;i<crane.stock;i++)iron(g,sheet,depotSlot(site,i))

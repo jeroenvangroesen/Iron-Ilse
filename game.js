@@ -1,16 +1,19 @@
-import {electricFacade,illuminateFacade} from './daylight.js'
-import {planRail,stationSites,rollingStock,railSlope} from './railway.js?v=071'
-import {drawTrackbed} from './trackbed.js'
-import {drawRailPier} from './pier.js'
-import {freightScene} from './freight.js'
-import {activeShip,railSites,railClock,freightCount,vessels,launchShip,buildTime,family,population,wallEdges,pay} from './rules.js'
-import {islands,factions,discoveries,researchPrice,learn,fortify,edgeCost,sampleVillage,reach,createBattle,stepBattle,bombard,settle} from './campaign.js?v=071'
-import {soldier,drawCamp,villageSoldier} from './camp.js?v=071b'
-import {walkingRoute,walk,cartTrip} from './walking.js?v=071'
-import {units,graduate,output,workplace,finishTestBuild,plots,plotCount,islandScale,harborAtScale,capacity,train,housing,fresh,unlocked,requirement,duration,cells,advance,rates,free,names,resources,cap,order,price} from './rules.js'
-import {save,load,parse} from './storage.js'
+import {planRoads} from './roads.js?v=080'
+import {chapters,missions,objectives} from './archipelago.js?v=080'
+import {frontier,explored,starCount,totalStars,raidDue,patrol,nextWave,waveIsland,planAttack,ability,debrief,milestones,earn} from './voyages.js?v=080'
+import {electricFacade,illuminateFacade} from './daylight.js?v=080'
+import {planRail,stationSites,rollingStock,railJoin,railSlope} from './railway.js?v=080'
+import {drawTrackbed} from './trackbed.js?v=080'
+import {drawRailPier} from './pier.js?v=080'
+import {freightScene} from './freight.js?v=080'
+import {tradeRoutes,cargoCost,tradeRemaining,dispatch,unloadTrade,activeShip,railSites,railClock,freightCount,vessels,launchShip,buildTime,family,population,wallEdges,pay} from './rules.js?v=080'
+import {islands,discoveries,researchPrice,learn,fortify,edgeCost,sampleVillage,reach,createBattle,stepBattle,bombard,settle} from './campaign.js?v=080'
+import {soldier,drawCamp,villageSoldier} from './camp.js?v=080'
+import {walk,cartTrip} from './walking.js?v=080'
+import {units,graduate,trainees,recruitSite,enlist,buildingQueue,reserve,accelerate,output,workplace,finishTestBuild,plots,plotCount,islandScale,harborAtScale,capacity,housing,fresh,unlocked,requirement,cells,advance,rates,free,names,resources,cap,order,price} from './rules.js?v=080'
+import {save,load,parse} from './storage.js?v=080'
 const $=q=>document.querySelector(q), canvas=$('canvas'),ctx=canvas.getContext('2d'),panel=$('section')
-const release='0.7.1'
+const release='0.8.0'
 let sandbox=false,originalVillage,wallTool='wall',campaign=null,worldButtons=[],lastStep=0,weather=0,soundOn=false,ambient
 let tracking=false,followWood=false,railMap
 let testing=true
@@ -80,11 +83,28 @@ function badge(i){
 const $all=selector=>Array.from(document.querySelectorAll(selector))
 const dismissedGuides=new WeakSet()
 function nextGoal(){
- if(s.buildings[0].level!==1||s.buildings.length!==2||dismissedGuides.has(s)||s.buildings.some(b=>b.end))return
- return s.buildings[1].level===1?s.buildings[1]:s.buildings[0]
+ if(sandbox||dismissedGuides.has(s))return
+ const h=s.land
+ const site=type=>s.buildings.find(o=>o.type===type)
+ const ready=milestones(s).find(m=>m.done&&!m.taken)
+ if(!testing&&ready)return [11,'Bouwtijd ophalen',journal]
+ const first=frontier(s)
+ if(h>=3&&site(5)?.level&&!s.won.length){
+  if(housing(s)<7&&!site(6)&&free(s))return [5,'Bouw een legerkamp',()=>place({type:6,level:0})]
+  if(s.recruits<Math.min(7,housing(s)))return [6,s.recruits+trainees(s)>=7?'Opleiding volgen':'Train je leger',()=>openCamp(false)]
+ }
+ if(h>=3&&s.recruits&&first<missions.length&&missions[first].level<=h)return [9,islands[first],()=>visit(first)]
+ if(h>=3&&raidDue(s)!=null)return [6,'Verdedig je dorp',raidBrief]
+ if(h>=4||!free(s)||site(0).end)return
+ for(const type of [2,3,5,6,14,7,9,10,11]){
+  if((type!==14||h>=2)&&unlocked(s,type)&&!site(type))return [5,'Bouw '+names[type].toLowerCase(),()=>place({type,level:0})]
+ }
+ const next=s.buildings.slice(1).find(o=>!o.end&&!o.training&&!o.planned&&o.level<=h&&!requirement(s,o))
+ if(next)return [5,'Verbeter '+names[next.type].toLowerCase(),()=>select(next)]
+ if(!requirement(s,site(0)))return [4,'Breid je eiland uit',()=>select(site(0))]
 }
 $('#skipGoal').onclick=()=>{dismissedGuides.add(s);$('#guide').hidden=true}
-$('#goal').onclick=()=>{const goal=nextGoal();if(goal)select(goal)}
+$('#goal').onclick=()=>nextGoal()?.[2]()
 for(const [id,index] of Object.entries({hq:4,crew:10,build:5,port:7,camp:6,fit:8})){
  $('#'+id).insertAdjacentHTML('afterbegin',badge(index))
 }
@@ -103,10 +123,12 @@ function drawHud(){
  $('#hq small').textContent=(testing?(sandbox?'Proefdorp':'Testdorp'):'Stadhuis')+' · '+s.buildings[0].level
  const goal=nextGoal()
  $('#guide').hidden=!goal
- if(goal&&$('#goal').dataset.type!==String(goal.type)){
-  $('#goal').dataset.type=goal.type
-  $('#goal').innerHTML=badge(goal.type?5:4)+(goal.type?'Verbeter de zagerij':'Breid je eiland uit')+' ›'
+ if(goal&&$('#goal').dataset.type!==goal[1]){
+  $('#goal').dataset.type=goal[1]
+  $('#goal').innerHTML=badge(goal[0])+goal[1]+' ›'
  }
+ $('#port').classList.toggle('alert',raidDue(s)!=null||!!s.voyage&&!tradeRemaining(s))
+ $('#menu').classList.toggle('alert',!testing&&milestones(s).some(m=>m.done&&!m.taken))
 }
 function note(msg){$('#note').textContent=msg;clearTimeout(timer);timer=setTimeout(()=>$('#note').textContent='',3200)}
 function persist(){if(!sandbox&&!save(s,testing))note('Opslaan mislukt · exporteer een back-up')}
@@ -124,21 +146,21 @@ function openCamp(sample){
 }
 function refreshCamp(){
  const total=housing(s)
- $('#campTitle').textContent=drill?'Oefenkamp':'Legerkamp · '+s.recruits+'/'+total
+ $('#campTitle').textContent=drill?'Oefenkamp':'Legerkamp · '+s.recruits+(trainees(s)?' + '+trainees(s):'')+'/'+total
  $('#era').hidden=!drill
  $('#era').textContent=stoneDrill>=11?'Staal':stoneDrill>=6?'Steen':'Hout'
  $('#switch').hidden=!testing
  $('#switch').textContent=drill?'Mijn leger':'Demo'
  const active=s.buildings.filter(b=>b.training)
- const full=s.recruits+active.length>=total
+ const full=s.recruits+trainees(s)>=total
  const barracks=hasBarracks()
- const canTrain=!drill&&!full&&s.buildings.some(b=>b.type===5&&b.level&&!b.end&&!b.training)
+ const canTrain=!drill&&!full&&!!recruitSite(s)
  const level=drill?stoneDrill:s.buildings[0].level
  const sheet=level>=11?19:level>=6?15:14
  let status
  if(drill)status='Demonstratie'
  else if(Date.now()<campErrorUntil)status=campError
- else if(active.length)status=active.map(b=>units[b.unit??0].name+' · '+clock(b.training-s.time)).join('  ·  ')
+ else if(active.length)status=active.map(b=>units[b.unit??0].name+' · '+clock(b.training-s.time)+(b.line?.length?' · '+b.line.length+' in rij':'')).join('  ·  ')
  else if(!barracks)status=level<3?'Kazerne vanaf stadhuis 3':'Bouw eerst een kazerne'
  else if(full)status='Kazerne vol'
  else if(!canTrain)status='Kazerne in aanbouw'
@@ -167,17 +189,17 @@ $('#switch').onclick=()=>openCamp(!drill)
 units.forEach((_,i)=>$('#unit'+i).onclick=()=>{
  if(drill)return
  tick()
- const b=s.buildings.find(o=>o.type===5&&o.level&&!o.end&&!o.training)
- const error=b?train(s,b,testing,i):'Geen vrije kazerne'
+ const b=recruitSite(s)
+ const error=enlist(s,i,testing)
  if(error){campError=error;campErrorUntil=Date.now()+3200;refreshCamp();return}
  campErrorUntil=0
- if(testing)graduate(s,b)
+ if(testing&&b)while(b.training)graduate(s,b)
  persist();refreshCamp()
 })
 function tick(){
- const oldLevel=s.buildings[0].level,before=free(s),army=s.recruits
+ const oldLevel=s.buildings[0].level,before=free(s),army=s.recruits,planned=buildingQueue(s).length
  advance(s,Date.now())
- if(before!==free(s)||army!==s.recruits){
+ if(before!==free(s)||planned!==buildingQueue(s).length||army!==s.recruits){
   if(selected&&mode==='detail')select(selected)
   if(mode==='build')$('#build').onclick()
   note(oldLevel!==s.buildings[0].level?'Eiland uitgebreid · 8 nieuwe bouwvakken':army!==s.recruits?'Rekruut klaar':'Bouw voltooid')
@@ -190,7 +212,7 @@ function tick(){
   if(selected.type===14)panel.querySelector('.sub').textContent=(selected.level?'Niveau '+selected.level:'Nieuwbouw')+' · '+details(selected)
  }
  if(mode==='crew'){
-  if(before!==free(s))$('#crew').onclick()
+  if(before!==free(s)||planned!==buildingQueue(s).length)$('#crew').onclick()
   for(const time of panel.querySelectorAll('time'))time.textContent=clock(Number(time.dataset.end)-s.time)
  }
 }
@@ -198,7 +220,7 @@ tick();setInterval(tick,500);setInterval(persist,5000)
 addEventListener('pagehide',persist)
 document.onvisibilitychange=()=>{tick();persist()}
 const panelInfo={
- menu:['Iron Isles',4],build:['Bouwen',5],port:['Haven',7],people:['Bewoners',10],
+ journal:['Opdrachten',11],menu:['Iron Isles',4],build:['Bouwen',5],port:['Haven',7],people:['Bewoners',10],
  stock:['Voorraad',9],reports:['Logboek',11],research:['Academie',11],
  settings:['Wereld & geluid',8],saves:['Je dorp beheren',11],crew:['Bouwers',10]
 }
@@ -309,7 +331,7 @@ function townTask(){
   if((type!==14||h>=2)&&unlocked(s,type)&&!s.buildings.some(o=>o.type===type))
    return {text:'Plaats '+names[type].toLowerCase(),fn:()=>place({type,level:0})}
  }
- const first=s.buildings.slice(1).find(o=>!o.end&&o.level<h+1&&!o.training)
+ const first=s.buildings.slice(1).find(o=>!o.end&&!o.planned&&o.level<h+1&&!o.training&&!requirement(s,o))
  return first?{text:'Naar '+names[first.type].toLowerCase(),fn:()=>focusSite(first)}:null
 }
 function select(b){
@@ -332,7 +354,22 @@ function select(b){
  const tool=(title,fn,primary=false)=>actions.append(action(title,fn,primary))
  if(task)tool(task.text,task.fn,true)
  if(b.type&&b.level>s.buildings[0].level&&!b.end&&!b.training&&b.level<20)tool('Naar stadhuis',()=>select(s.buildings[0]),true)
- if(!reason)tool('Verbeter · '+clock(buildTime(b))+(testing?'':'<small>'+costLine(price(b.type,b.level))+'</small>'),()=>submit(b),true)
+ if(!reason){
+  const queued=!free(s)&&!testing
+  tool((queued?'In bouwrij':'Verbeter')+' · '+clock(buildTime(b))+(testing?'':'<small>'+costLine(price(b.type,b.level))+'</small>'),()=>{
+   if(!queued)return submit(b)
+   tick()
+   const error=reserve(s,b)
+   if(error)return note(error)
+   persist();select(b);note(b.end?'Bouw gestart':'In de bouwrij · kosten betaald')
+  },true)
+ }
+ if(b.end&&s.credit&&!testing)tool('Versnel bouw<small>'+clock(s.credit)+' beschikbaar</small>',()=>{
+  tick()
+  const used=accelerate(s,b)
+  if(used){tick();persist();select(b);note(clock(used)+' bouwtijd gebruikt')}
+ },true)
+ if(b.planned)tool('Bekijk bouwrij',()=>$('#crew').onclick())
  if(testing&&(!reason||b.end))tool(b.end?'Direct klaar':'Instant upgrade',()=>{
   const started=b.end
   tick()
@@ -348,7 +385,7 @@ function select(b){
  if([1,2,4].includes(b.type)&&railSites(s))tool('Volg trein',trackTrain)
  if(b.type===13&&b.level)tool('Onderzoek',academy)
  if([5,6].includes(b.type)&&b.level)tool('Legerkamp',()=>openCamp(false))
- if(!b.end&&b.level)tool('Verplaats',()=>place(b))
+ if(!b.end&&!b.planned&&b.level)tool('Verplaats',()=>place(b))
  action('Sluit',close)
 }
 let buildGroup=0
@@ -382,6 +419,13 @@ $('#crew').onclick=()=>{
   const work=entry(list,null,'Bouwer '+(i+1)+' · '+names[b.type],t?'In aanbouw · <time data-end="'+t.end+'">'+clock(t.end-s.time)+'</time>':'Werkt mee · +6 per minuut',()=>focusSite(b))
   work.prepend(thumb(b))
  }
+ for(const b of buildingQueue(s)){
+  entry(list,null,'Wacht '+b.planned+' · '+names[b.type],'Niveau '+(b.level+1)+' · betaald',()=>focusSite(b)).prepend(thumb(b))
+ }
+ if(!testing){
+  group('explain').textContent='Zijn beide bouwers bezig? Zet tot drie verbeteringen in de rij bij het gebouw. Zodra er een bouwer vrijkomt, begint de volgende klus.'
+  action('Opdrachten · '+clock(s.credit||0)+' bouwtijd',journal,true)
+ }
  action('Sluit',close)
 }
 function refreshStock(){
@@ -411,6 +455,7 @@ $('aside').onclick=()=>{
 $('#menu').onclick=()=>{
  show('menu',(sandbox?'Tijdelijk proefdorp':testing?'Testdorp · onbeperkte grondstoffen':'Gewoon dorp')+' · v'+release)
  const links=group('links')
+ entry(links,11,'Opdrachten',milestones(s).filter(m=>m.taken).length+' / 15 · '+clock(s.credit||0)+' verdiend',journal)
  entry(links,10,'Bewoners · '+population(s),'Gezinnen en vervoer',peopleMenu)
  entry(links,8,'Wereld & geluid','Weer en muziek',settingsMenu)
  entry(links,11,'Verslagen','Gevechten en buit',reportsMenu)
@@ -427,6 +472,7 @@ $('#menu').onclick=()=>{
    g.clearRect(0,0,216,192);sprite(g,{level:lvl,type:0},108,149,154,lvl)
    btn.prepend(previewImage);samples.append(btn)
   }
+  if(!sandbox)entry(samples,6,'Stormhart · 20','Speel de eindstrijd met een volledig leger',()=>{toggleSample(20);visit(17)}).className='entry finalTrial'
   action('Bouw een woning · 20 s',tryHouse,true)
  }
  if(!sandbox){
@@ -672,31 +718,37 @@ let previousTime=0
 function residents(t){
  const dt=Math.min(.1,t-previousTime);previousTime=t
  const list=[]
- const sites=s.buildings.filter(b=>b.type&&b.type<=4&&b.level)
- for(const b of s.buildings)if(b.type===5&&b.level&&(b.training||s.recruits)){
-  const p=cells[b.cell]
-  list.push({x:p.x+45,y:p.y+33,face:-1,job:6,unit:b.training?b.unit??0:s.troops.findIndex(n=>n>0),time:t+b.cell})
- }
- for(const b of sites){
-  const {x,y}=cells[b.cell]
-  const berth=railMap?.owner===s&&railMap.stations.find(stop=>Math.abs(stop.berth.x-x)<18&&Math.abs(stop.berth.y-y-62)<20)
-  const side=berth&&berth.mast.x<x?1:-1
-  list.push({x:x+side*63,y:y+23,face:-side,job:b.type,time:t+b.cell})
+ const {network}=roadCache
+ for(const b of s.buildings){
+  const home=cells[b.cell]
+  const [worker,helper]=network.posts.get(b)||[]
+  if(b.type===5&&b.level&&(b.training||s.recruits)){
+   const p=helper||worker
+   if(p)list.push({...p,face:p.x<home.x?1:-1,job:6,unit:b.training?b.unit??0:s.troops.findIndex(n=>n>0),time:t+b.cell})
+  }
+  if(worker&&b.type>0&&b.type<=4&&b.level){
+   list.push({...worker,face:worker.x<home.x?1:-1,job:b.type,time:t+b.cell})
+  }
  }
  builders.forEach((worker,i)=>{
-  const task=s.buildings.find(b=>b.end&&b.worker===i)
+  const task=s.buildings.find(b=>b.end&&b.worker===i&&network.doors.has(b))
   const home=workplace(s,i)||s.buildings[0]
   const target=task||home
-  // Keep the construction crew on the far side of the delivery bay. They
-  // prepare the foundation until the driver brings the freshly sawn boards.
-  const house=task?.type===14,preparing=house&&Date.now()-task.shipment<14000
-  const side=task?(house?1:-1):i===0?1:-1
-  const railCrew=!task&&railSites(s)?.includes(home)
-  const x=cells[target.cell].x+(railCrew?32:side*(house?54:task?32:i?15:65))
-  const y=cells[target.cell].y+(railCrew?43:house?38:task?45:i?52:25)
-  worker.x??=x;worker.y??=y
-  const walking=walk(worker,{x,y},s.buildings,dt)
-  list.push({x:worker.x,y:worker.y,face:walking?worker.face||-side:-side,job:preparing?2:task?0:home.type,helper:!task&&home.type>0,time:t+i*1.6,walking})
+  const posts=network.posts.get(target)
+  if(!posts)return
+  const shared=!task&&i===1&&workplace(s,0)===home
+  const goal=posts[shared?2:1]||posts[1]||posts[0]
+  // Starting a preview or loading a different save resets the actors. A
+  // changed road or a new order in this village just redirects them.
+  if(worker.owner!==s){
+   const start=network.posts.get(home)?.[shared?2:1]||goal
+   Object.assign(worker,{...start,owner:s})
+  }
+  const preparing=task?.type===14&&Date.now()-task.shipment<14000
+  const walking=walk(worker,goal,s.buildings,dt,network)
+  if(walking&&belowTrack(worker,network.tunnels))return
+  const face=goal.x<cells[target.cell].x?1:-1
+  list.push({x:worker.x,y:worker.y,face:walking?worker.face||face:face,job:preparing?2:task?0:home.type,helper:!task&&home.type>0,time:t+i*1.6,walking})
  })
  return list
 }
@@ -894,7 +946,18 @@ function details(b){
 }
 function toggleSample(level){
  if(!sandbox){
-  persist();originalVillage=s;sandbox=true;s=sampleVillage(level===16?16:level===11?11:6)
+  persist();originalVillage=s;sandbox=true;s=sampleVillage([11,16,20].includes(level)?level:6)
+  if(s.land>=11){
+   const count=6+s.land*2,third=Math.floor(count/3)
+   s.troops=[count-2*third,third,third];s.recruits=count
+   s.research.fill(s.land>=16?5:3)
+  }
+  if(s.land===20){
+   s.troops=[27,9,10]
+   s.won=missions.slice(0,-1).map(m=>m.id);s.charted=missions.length
+   s.fleet=[0,1,2];s.flagship=2
+   s.repulsed=s.won.filter(id=>id%3===2)
+  }
  }else{
   s=originalVillage;sandbox=false
  }
@@ -914,6 +977,28 @@ function academy(){
   btn.disabled=l>=5
   if(!testing&&l<5)btn.querySelector('span').insertAdjacentHTML('beforeend','<small>'+costLine(researchPrice(l))+'</small>')
  })
+ action('Sluit',close)
+}
+function journal(){
+ const items=milestones(s)
+ show('journal',items.filter(m=>m.taken).length+' / '+items.length+' behaald · '+clock(s.credit||0)+' beschikbaar')
+ group('explain').textContent='Verdien bouwtijd door te spelen. Tik tijdens de bouw op een gebouw en kies Versnel bouw. Ongebruikte tijd blijft bewaard.'
+ const list=group('rows')
+ const activity=patrol(s)
+ if(activity)entry(list,9,'Dagpatrouille · '+islands[activity.id],'Win vandaag opnieuw voor '+activity.minutes+' min',()=>visit(activity.id))
+ if(s.voyage&&!tradeRemaining(s))entry(list,7,'Handelsbrik lossen','Haal bouwtijd op',()=>tradeOffice())
+ if(raidDue(s)!=null)entry(list,6,'Tegenaanval','Bescherm je stadhuis',raidBrief)
+ if(nextWave(s))entry(list,7,'Stormvloot · golf '+nextWave(s),'Beste golf · '+(s.record||0),startWave)
+ if(dismissedGuides.has(s))entry(list,8,'Tips aanzetten','Toon het volgende doel',()=>{dismissedGuides.delete(s);close();drawHud()})
+ for(const m of items.sort((a,b)=>(a.taken-b.taken)||(b.done-a.done))){
+  const ready=m.done&&!m.taken
+  const el=entry(list,null,m.name,m.taken?'Voltooid':ready?'Haal '+m.minutes+' min bouwtijd op':m.task+' · '+m.minutes+' min',()=>{
+   const reward=earn(s,m.id)
+   if(reward){persist();drawHud();journal();note('+'+reward+' min bouwtijd')}
+  })
+  el.disabled=!ready
+  if(ready)el.classList.add('claim')
+ }
  action('Sluit',close)
 }
 function reportsMenu(){
@@ -1214,14 +1299,22 @@ document.addEventListener('click',()=>tone(550,.09,.04))
 
 // Expeditions and raids
 const theatre=$('#theatre'),commands=$('#commands')
-let chosen=0,formation=[0,0,0],aiming=false,combatScale=1
+let chosen=0,wave=0,formation=[0,0,0],aiming=false,combatScale=1
 function portMenu(){
- show('port',s.won.length+' van 6 eilanden veroverd')
+ show('port',s.won.length+' / '+missions.length+' eilanden · '+totalStars(s)+' / 54 sterren')
  const fleet=activeShip(s)
  const links=group('harborLinks')
- entry(links,9,'Wereldkaart','Verken de IJzerzee',openWorld)
- entry(links,7,'Scheepswerf',fleet==null?'Bouw een schip':vessels[fleet].name,()=>yard(fleet??0))
+ entry(links,9,'Wereldkaart',chapters[missions[Math.min(17,frontier(s))].chapter].name,()=>visit(Math.min(17,frontier(s))))
+ entry(links,7,'Scheepswerf',fleet==null?s.voyage?'Handelsbrik bezet':'Bouw een schip':vessels[fleet].name,()=>yard(fleet??0))
  const links2=group('links')
+ if(s.won.length){
+  const label=!s.voyage?'Ruil voorraad voor bouwtijd':tradeRemaining(s)?'Route · '+islands[tradeRoutes[s.voyage.route].id]:'Schip lossen'
+  const trade=entry(links2,7,'Handelsroutes',label,()=>tradeOffice())
+  if(s.voyage&&!tradeRemaining(s))trade.classList.add('claim')
+ }
+ if(nextWave(s))entry(links2,7,'Stormvloot','Golf '+nextWave(s),startWave)
+ if(raidDue(s)!=null)entry(links2,6,'Tegenaanval','Verdedig je stadhuis',raidBrief).classList.add('claim')
+ if(patrol(s))entry(links2,9,'Dagpatrouille',islands[patrol(s).id]+' · +'+patrol(s).minutes+' min',()=>visit(patrol(s).id))
  entry(links2,6,'Verdediging testen','Oefen op eigen terrein',()=>startBattle(-1,1))
  entry(links2,11,'Verslagen','Bekijk je resultaten',reportsMenu)
  if(railSites(s))entry(links2,5,'Volg goederentrein','Laden en lossen',trackTrain)
@@ -1241,6 +1334,8 @@ function stage(title){
  $('main').hidden=true
  theatre.hidden=false
  $('#headline').textContent=title
+ $('#atlas').replaceChildren()
+ theatre.dataset.scene=''
  $('#orders').textContent=''
  commands.replaceChildren()
  worldButtons=[]
@@ -1257,7 +1352,7 @@ $('#home').onclick=()=>{
 theatre.addEventListener('keydown',e=>{
  if(campaign?.mode==='map'&&['ArrowLeft','ArrowRight'].includes(e.key)){
   e.preventDefault()
-  chosen=(chosen+(e.key==='ArrowRight'?1:-1)+s.charted)%s.charted
+  chosen=(chosen+(e.key==='ArrowRight'?1:-1)+missions.length)%missions.length
   openWorld()
   commands.firstChild.focus()
  }
@@ -1269,36 +1364,97 @@ addEventListener('keydown',e=>{
   else if(aiming)commands.firstChild.click()
   else pauseFight()
  }else if(campaign.mode==='landing')manifest()
- else if(campaign.mode==='manifest')openWorld()
+ else if(['manifest','recon'].includes(campaign.mode))openWorld()
  else goHome()
 })
+function visit(id){
+ chosen=id;openWorld()
+}
+function atlasButton(parent,label,aria,fn){
+ const button=document.createElement('button')
+ button.setAttribute('aria-label',aria);button.textContent=label;button.onclick=fn
+ parent.append(button);return button
+}
+function starStrip(value){
+ return '<span class="starStrip" aria-label="'+value+' van 3 sterren">'+'★'.repeat(value)+'<i>'+'★'.repeat(3-value)+'</i></span>'
+}
 function openWorld(){
- stage('De IJzerzee · '+s.won.length+' / '+islands.length+' veroverd')
+ const m=missions[chosen],section=chapters[m.chapter]
+ stage(section.name)
  campaign={mode:'map'}
- aiming=false
- if(chosen>=s.charted)chosen=0
- $('#orders').textContent=islands[chosen]+' · '+factions[chosen%3]+' · '+(s.won.includes(chosen)?'Veroverd':'Sterkte '+(chosen+1))
- command('Troepen inschepen',embark,true)
- if(s.charted<6){
-  const price=30*s.charted
-  command(testing?'Verken gratis':'Verken · '+price+' hout',()=>{
-   if(!pay(s,[price,0,0,0],testing))return $('#orders').textContent='Niet genoeg hout'
-   chosen=s.charted++;persist();openWorld()
-  })
+ theatre.dataset.scene='map'
+ aiming=false;wave=0
+ const atlas=$('#atlas')
+ for(const d of [-1,1]){
+  const index=m.chapter+d
+  if(d===1){
+   const status=document.createElement('small')
+   status.textContent=(m.chapter+1)+' / 3'
+   atlas.append(status)
+  }
+  atlasButton(atlas,d<0?'‹':'›',d<0?'Vorige eilandgroep':'Volgende eilandgroep',()=>visit(clamp(frontier(s),index*6,index*6+5))).disabled=!chapters[index]
  }
- command('Oefenaanval',()=>startBattle(-1,1))
+ const lock=planAttack(s,chosen,sandbox)
+ const fog=!sandbox&&chosen>=explored(s)
+ const today=patrol(s)?.id===chosen
+ $('#orders').innerHTML='<b>'+ (chosen+1)+' · '+(fog?'Onbekende kust':m.name)+'</b> '+(fog?'':starStrip(starCount(s,chosen)))+'<small>'+(lock||(today?'Dagpatrouille':m.boss?section.captain:m.enemy)+' · '+objectives[m.objective])+'</small>'
+ if(fog)command('Naar '+islands[frontier(s)],()=>visit(frontier(s)),true)
+ else{
+  if(lock)command('Naar stadhuis',()=>{goHome();select(s.buildings[0])},true)
+  else command('Troepen inschepen',embark,true)
+  command('Verkennen',recon)
+ }
+ if(testing&&!sandbox&&(lock||!s.recruits))command('Proefdorp',()=>{goHome();toggleSample();visit(0)})
+ if(nextWave(s))command('Golf '+nextWave(s),startWave)
+}
+function startWave(){
+ wave=nextWave(s)
+ if(!wave)return
+ chosen=waveIsland(wave)
+ recon()
+}
+function recon(){
+ const m=missions[chosen]
+ stage((wave?'Stormvloot · '+wave:m.boss?chapters[m.chapter].captain:m.enemy)+' · '+m.name)
+ theatre.dataset.scene='recon'
+ campaign={mode:'recon',battle:createBattle(s,chosen,1,[0,0,0],wave)}
+ $('#orders').innerHTML='<b>'+objectives[m.objective]+'</b> · '+m.brief+'<small>'+m.hint+'</small>'
+ command('Troepen inschepen',embark,true).disabled=!!planAttack(s,chosen,sandbox)
+ command('Sterren',()=>{
+  $('#orders').innerHTML='<b>Verdien tot drie sterren</b><small>Win de slag · binnen 35 s · minstens 75% overlevenden<br>Elke nieuwe ster levert '+2*m.level+' minuten bouwtijd op.</small>'
+ })
+ command('Kaart',openWorld)
+}
+function raidBrief(){
+ const raid=raidDue(s)
+ if(raid==null)return portMenu()
+ const side=(raid+1)/3%3
+ stage('Tegenaanval · '+missions[raid].enemy)
+ campaign={mode:'raid',battle:createBattle(s,-1,side)}
+ const reward=10*missions[raid].level
+ $('#orders').innerHTML='<b>De vloot van '+islands[raid]+' valt aan uit het '+['westen','zuiden','oosten'][side]+'.</b><small>Bescherm je stadhuis voor '+reward+' min bouwtijd. Je dorp en voorraad blijven veilig.</small>'
+ command('Verdedig',()=>startBattle(-1,side,raid),true)
+ command('Versterk de kust',()=>{goHome();edgesMenu()})
+ command('Later',goHome)
 }
 function embark(){
+ if(planAttack(s,chosen,sandbox))return openWorld()
  if(!s.recruits){
-  $('#orders').textContent=s.buildings[0].level<3?'Kazerne vanaf stadhuis 3':'Leid eerst soldaten op in de kazerne'
+  $('#orders').textContent=hasBarracks()?'Leid eerst soldaten op in de kazerne.':'Bouw je eerste kazerne.'
   commands.replaceChildren()
-  command('Legerkamp',()=>{goHome();openCamp(false)},true)
-  if(testing&&!sandbox)command('Proefdorp',()=>{goHome();toggleSample();openWorld()})
+  if(hasBarracks())command('Legerkamp',()=>{goHome();openCamp(false)},true)
+  else command('Kazerne',()=>{
+   goHome()
+   const b=s.buildings.find(o=>o.type===5)
+   if(b)focusSite(b);else place({type:5,level:0})
+  },true)
   command('Terug',openWorld)
   return
  }
- let left=shipSize()
- formation=s.troops.map(n=>{const amount=Math.min(left,n);left-=amount;return amount})
+ // Embark a mixed squad, even when the island has more troops than berths.
+ let left=Math.min(shipSize(),s.recruits)
+ formation=[0,0,0]
+ while(left)for(const i of [0,1,2])if(left&&formation[i]<s.troops[i]){formation[i]++;left--}
  manifest()
 }
 function shipSize(){return 6+s.buildings[0].level*2}
@@ -1328,14 +1484,21 @@ function manifest(){
 }
 function landing(){
  stage(islands[chosen]+' · Kies je strand')
- campaign={mode:'landing',battle:createBattle(s,chosen,1,formation)}
- $('#orders').textContent='Kies een strand en verwoest het fort.'
+ campaign={mode:'landing',battle:createBattle(s,chosen,1,formation,wave)}
+ $('#orders').textContent=objectives[missions[chosen].objective]+' · Kies je landingsplek'
  for(const [i,name] of ['West','Zuid','Oost'].entries())command(name,()=>startBattle(chosen,i),true)
  command('Terug',manifest)
 }
-function startBattle(id,side){
- stage(id<0?'Verdedig je stadhuis':'Aanval · '+islands[id])
- campaign={mode:'fight',battle:createBattle(s,id,side,formation),arrival:0}
+function startBattle(id,side,raid){
+ if(id>=0&&planAttack(s,id,sandbox))return openWorld()
+ const title=id<0?raid==null?'Oefenaanval':'Tegenaanval':wave?'Stormvloot · golf '+wave:missions[id].name
+ stage(title)
+ theatre.dataset.scene='fight'
+ const b=createBattle(s,id,side,formation,id<0?0:wave)
+ if(raid!=null)b.raid=raid
+ if(patrol(s)?.id===id)b.patrolDay=patrol(s).day
+ campaign={mode:'fight',battle:b,arrival:0}
+ if(b.boss)$('#atlas').innerHTML='<div class="boss"><span>'+chapters[missions[id].chapter].captain+'</span><progress max="1" value="1" aria-label="Sterkte van het fort"></progress></div>'
  lastStep=performance.now()/1000
  aiming=false
  fightCommands()
@@ -1350,14 +1513,27 @@ function fightCommands(){
  },aiming)
  fire.disabled=!b.shells
  fire.setAttribute('aria-pressed',String(aiming))
- command('Terugtrekken',pauseFight)
+ if(!b.defense){
+  const signal=command('Aanvalssignaal',()=>{
+   if(ability(b,'rally')){signal.disabled=true;aiming=false;tone(400,.42,.09);fightCommands()}
+  })
+  signal.title='Laat je troepen 8 seconden sneller aanvallen'
+  signal.disabled=!!b.rallyUntil
+  const heal=command('Genees',()=>{
+   if(ability(b,'heal')){aiming=false;tone(620,.46,.08);fightCommands()}
+   else b.warning=b.elapsed+1.6
+  })
+  heal.title='Herstel 40% van de gezondheid van alle levende soldaten'
+  heal.disabled=!!b.healed
+ }
+ command('Pauze',pauseFight)
 }
 function pauseFight(){
  const b=campaign.battle
  if(campaign.paused)return
  campaign.paused=true
  $('#home').disabled=true
- $('#orders').textContent=b.defense?'Oefenaanval beëindigen?':'Terugtrekken? Gesneuvelde soldaten blijven verloren.'
+ $('#orders').textContent=b.defense?'Je gebouwen blijven veilig.':'Aanvalssignaal geeft 8 s extra vuurkracht. Genees herstelt 40% gezondheid. Gesneuvelden blijven verloren.'
  commands.replaceChildren()
  command('Hervatten',()=>{
   campaign.paused=false;$('#home').disabled=false
@@ -1367,16 +1543,29 @@ function pauseFight(){
  command('Terugtrekken',()=>{b.finished=true;b.win=false;finishFight(b)})
 }
 function finishFight(b){
- const result=settle(s,b)
- if(!result)return
+ const detail=debrief(s,b)
+ if(!detail)return
  persist()
  tone(b.win?740:165,.85,.08)
  campaign.mode='result'
+ theatre.dataset.scene='result'
  aiming=false;$('#home').disabled=false
- $('#headline').textContent=b.win?'Overwinning':'Terugtocht'
- $('#orders').textContent=result
+ const chapter=b.boss&&detail.first&&frontier(s)>b.id
+ const finale=chapter&&frontier(s)===missions.length
+ $('#headline').textContent=finale?'De IJzerzee is vrij':chapter?'Eilandgroep bevrijd':b.win?'Overwinning':'Terugtocht'
+ const head=chapter?chapters[missions[b.id].chapter].end:!b.win&&!b.defense?missions[b.id].hint:''
+ $('#atlas').replaceChildren()
+ campaign.completedAt=performance.now()/1000
+ campaign.rating=detail.stars
+ const title=b.defense?b.raid==null?'Oefenaanval':'Tegenaanval':(b.wave?'Golf '+b.wave+' · ':'')+islands[b.id]
+ $('#orders').innerHTML='<b>'+title+'</b> '+(b.defense?'':starStrip(detail.stars))+(head?'<div>'+head+'</div>':'')+'<small>'+detail.result.split(' · ').slice(2).join(' · ')+'</small>'
  commands.replaceChildren()
- command('Wereldkaart',openWorld,true)
+ if(b.win&&(finale||b.wave))command('Golf '+nextWave(s),startWave,true)
+ else if(b.win&&b.raid==null&&!b.defense&&frontier(s)<missions.length)command('Volgend eiland',()=>visit(sandbox&&missions[b.id+1]?b.id+1:frontier(s)),true)
+ else if(!b.win&&b.raid!=null)command('Nog eens',raidBrief,true)
+ else if(!b.win&&!b.defense)command(s.recruits?'Opnieuw':'Legerkamp',()=>s.recruits?embark():(goHome(),openCamp(false)),true)
+ if(raidDue(s)!=null&&b.win)command('Tegenaanval',raidBrief)
+ command('Wereldkaart',openWorld,!commands.children.length)
  command('Dorp',goHome)
 }
 theatre.addEventListener('click',e=>{
@@ -1385,8 +1574,8 @@ theatre.addEventListener('click',e=>{
  if(campaign.mode==='map'){
   const marker=worldButtons.find(p=>p.length>0&&Math.abs(x-p.x)<p.length/2&&Math.abs(y-p.labelY)<15)||worldButtons.find(p=>Math.hypot(x-p.x,y-p.y)<p.r)
   if(!marker)return
-  if(marker.i>=s.charted)return $('#orders').textContent=marker.i===s.charted?'Kies ‘Verken’ om dit eiland te onthullen.':'Verken eerst eiland '+(s.charted+1)+'.'
-  chosen=marker.i;openWorld()
+  visit(marker.i)
+  return
  }
  if(campaign.mode==='landing'){
   const beach=worldButtons.find(p=>Math.hypot(x-p.x,y-p.y)<p.r)
@@ -1396,7 +1585,12 @@ theatre.addEventListener('click',e=>{
  if(campaign.mode==='fight'&&!campaign.paused){
   const b=campaign.battle
   const targets=(b.defense?b.army:b.structures).filter(o=>o.hp)
-  const score=o=>Math.hypot(w/2+(o.x-780)*combatScale-x,combatY+(o.y-460-(b.defense?18:40))*combatScale-y)
+  const score=o=>{
+   const dx=w/2+(o.x-780)*combatScale-x,dy=combatY+(o.y-460)*combatScale-y
+   const center=Math.hypot(dx,dy-(b.defense?18:40)*combatScale)
+   if(b.defense||!o.objective||aiming||o===b.focus)return center
+   return Math.min(center,Math.hypot(dx,dy-markerHeight(o)*combatScale))
+  }
   const target=targets.sort((a,b)=>score(a)-score(b))[0]
   if(!target||score(target)>Math.max(42,105*combatScale))return
   if(aiming){
@@ -1428,9 +1622,14 @@ function waterLight(x,y,r,color){
  g.addColorStop(0,color);g.addColorStop(1,'#0eb6b800')
  ctx.fillStyle=g;ctx.fillRect(x-r,y-r,2*r,2*r)
 }
+function region(){
+ if(['yard','manifest','trade'].includes(campaign.mode)||campaign.battle?.defense)return 0
+ return missions[chosen].chapter
+}
 function oceanBackdrop(t){
+ const colors=[['#155b6c','#057784','#052a46'],['#773c33','#266366','#142535'],['#506c88','#285583','#101d37']][region()]
  const g=ctx.createLinearGradient(0,0,w*.35,h)
- g.addColorStop(0,'#155b6c');g.addColorStop(.47,'#057784');g.addColorStop(1,'#052a46')
+ g.addColorStop(0,colors[0]);g.addColorStop(.47,colors[1]);g.addColorStop(1,colors[2])
  ctx.fillStyle=g;ctx.fillRect(0,0,w,h)
  ctx.save()
  ctx.globalAlpha=.27;ctx.translate(t*2%440,0);ctx.fillStyle=ocean;ctx.fillRect(-440,0,w+440,h)
@@ -1542,13 +1741,32 @@ function chartName(text,x,y,selected){
  ctx.fillStyle=selected?'#352210':'#fff4d8';ctx.fillText(text,x,y+4.5)
  ctx.restore();return width
 }
+function flurries(t){
+ const climate=region()
+ if(!climate)return
+ ctx.save()
+ for(let n=0;n<85;n++){
+  const drift=climate===1?-20:38
+  const x=(w+n*142.7+t*16+14*Math.sin(t*.6+n))%w
+  const y=((n*103.52+t*drift)%h+h)%h
+  ctx.globalAlpha=.24+Math.sin(n*17+t)*.16
+  oval(x,y,1+n%3,1+n%2,climate===1?'#ffc565':'#eaf6ff')
+ }
+ ctx.restore()
+}
 function seaMap(t){
  oceanBackdrop(t)
  worldButtons=[]
  const {top,height,cy}=seaBounds(),tall=w<h||height>w*.72
- const positions=tall?[[.25,.16],[.73,.19],[.71,.51],[.27,.48],[.22,.81],[.71,.82]]:[[.109,.30],[.26,.69],[.41,.29],[.57,.69],[.726,.30],[.89,.67]]
+ const start=missions[chosen].chapter*6
+ const upto=sandbox?missions.length:explored(s)
+ const positions=tall?[[.25,.145],[.73,.165],[.71,.475],[.27,.46],[.25,.775],[.72,.79]]:[[.109,.30],[.26,.65],[.41,.29],[.57,.65],[.726,.30],[.89,.64]]
  const size=Math.max(28,Math.min(tall?w*.33:w*.17,tall?height*.245:height*.41))
- const stops=positions.map(([x,y])=>({x:x*w,y:top+y*height}))
+ const stops=positions.map(([x,y],i)=>{
+  if(start===6)y=tall?y+(i%2?.02:-.015):.95-y
+  if(start===12&&tall)x=1-x
+  return {x:x*w,y:top+y*height}
+ })
  // Bathymetric grid, receding route and bearing rose.
  ctx.save();ctx.strokeStyle='#d3e2be23';ctx.lineWidth=1
  const gap=Math.max(53,Math.min(132,w/10))
@@ -1557,45 +1775,54 @@ function seaMap(t){
  for(let y=cy%gap;y<h;y+=gap){ctx.moveTo(0,y);ctx.lineTo(w,y)}
  ctx.stroke();ctx.restore()
  const radius=Math.min(w*.06,height*.12)
- compassRose(tall?w*.5:w*.904,top+height*(tall?.325:.19),radius,.66)
+ compassRose(tall?w*.5:w*.904,top+height*(tall?.315:start===6?.78:.19),radius,.66)
  ctx.save()
  for(let i=1;i<stops.length;i++){
   const a=stops[i-1],b=stops[i],dx=b.x-a.x,dy=b.y-a.y
   const bend=(i%2?1:-1)*.20
   ctx.beginPath();ctx.moveTo(a.x,a.y)
   ctx.quadraticCurveTo((a.x+b.x)*.5-dy*bend,(a.y+b.y)*.5+dx*bend,b.x,b.y)
-  ctx.setLineDash([3,8]);ctx.lineWidth=i<=s.charted?2.7:1.8;ctx.lineCap='round'
-  ctx.strokeStyle=i<=s.charted?'#ffe4a3':'#d6f7ed80'
-  ctx.lineDashOffset=i===s.charted?-t*7:0;ctx.stroke()
+  ctx.setLineDash([3,8]);ctx.lineWidth=i+start<upto?2.7:1.8;ctx.lineCap='round'
+  ctx.strokeStyle=i+start<upto?'#ffe4a3':'#d6f7ed80'
+  ctx.lineDashOffset=i+start===frontier(s)?-t*7:0;ctx.stroke()
  }
  ctx.restore()
- stops.forEach(({x,y},i)=>{
-  const hidden=i>=s.charted,selected=chosen===i,won=s.won.includes(i)
+ stops.forEach(({x,y},local)=>{
+  const i=local+start
+  const hidden=i>=upto,selected=chosen===i,won=s.won.includes(i)
   const extent=size*(selected?1.06:hidden?.75:1)
   waterLight(x,y,size*.85,hidden?'#90bdb677':'#4de2cabc')
-  if(selected||i===s.charted){
+  if(selected||i===frontier(s)){
    ctx.save()
    ctx.strokeStyle=selected?'#ffda79':'#d4ecddbb';ctx.lineWidth=selected?2:1.5
    ctx.beginPath();ctx.ellipse(x,y+size*.12,size*.57,size*.245,0,0,Math.PI*2);ctx.stroke()
    ctx.restore()
   }
   ctx.save()
-  if(hidden)ctx.globalAlpha=i===s.charted?.53:.30
-  tile(ctx,17,i%3,3,x,y+extent*.052,extent)
+  if(hidden)ctx.globalAlpha=.28
+  const col=[[0,1,2,0,1,2],[1,0,1,2,0,2],[1,1,2,0,1,0]][region()][local]
+  if(local%2){ctx.translate(x*2,0);ctx.scale(-1,1)}
+  if(start===12)ctx.filter='saturate(.38) brightness(1.19)'
+  tile(ctx,17,col,3,x,y+extent*.052,extent)
+  ctx.filter='none'
+  if(local>=3||start>0)tile(ctx,17,local===5?0:local%3,local===5?2:0,x+extent*.17,y+extent*.045,extent*(local===5?.46:.31))
+  if(won)tile(ctx,17,0,1,x-extent*.36,y+extent*.18+Math.sin(t*1.6+i)*2,extent*.26)
   ctx.restore()
   if(hidden){
    const number=i+1,r=Math.max(13,Math.min(18,size*.14))
+   for(let j=0;j<5;j++)waterLight(x+extent*.12*Math.sin(.53*t+i+j),y+extent*.1*Math.cos(j),extent*.48,'#d0e6df49')
    oval(x,y,r,r,'#0b3346de')
    ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2)
-   ctx.strokeStyle=i===s.charted?'#ffe0a0':'#b8e4deac';ctx.lineWidth=1.4;ctx.stroke()
+   ctx.strokeStyle=selected?'#ffe0a0':'#b8e4deac';ctx.lineWidth=1.4;ctx.stroke()
    ctx.fillStyle='#f6ead1';ctx.font='bold '+r+'px Georgia,serif';ctx.textAlign='center'
    ctx.fillText(number,x,y+r*.35)
   }
-  const caption=hidden?(i===s.charted?'Onverkend':''):(won?'✓ ':'')+islands[i]
-  const labelY=y+extent*.28+14
+  const caption=hidden?(selected?'Onverkend':''):(won?'✓ ':'')+islands[i]
+  const labelY=Math.min(top+height-13,y+extent*.27+14)
   const length=caption?chartName(caption,x,labelY,selected):0
-  worldButtons.push({x,y,r:Math.max(24,size*.54),labelY,length,i})
+  worldButtons.push({x,y,r:Math.max(24,size*.49),labelY,length,i})
  })
+ seaBirds(t);flurries(t)
 }
 let combatY=0
 function statusBar(o,width){
@@ -1621,6 +1848,40 @@ function targetRing(o,t,unit,orange){
  ctx.stroke();ctx.restore()
 }
 const beaches=[[-465,191],[0,345],[441,204]]
+const themedCoast=[coast]
+function battleCoast(index){
+ if(themedCoast[index])return themedCoast[index]
+ const texture=uniform(coast,'none')
+ const g=texture.getContext('2d')
+ const terrain=g.getImageData(0,0,texture.width,texture.height),pixels=terrain.data
+ // Keep shallow water, buildings and soldiers distinct from the island.
+ for(let i=0;i<pixels.length;i+=4){
+  const r=pixels[i],green=pixels[i+1],blue=pixels[i+2]
+  const luminance=.26*r+.61*green+.13*blue
+  const ground=clamp((green-blue+15)/44,0,1)
+  if(index===1){
+   pixels[i]=r*(1-ground)+ground*(luminance*1.27)
+   pixels[i+1]=green*(1-ground)+ground*(luminance*.85)
+   pixels[i+2]=blue*(1-ground)+ground*(luminance*.54)
+  }else{
+   pixels[i]=r*(1-ground)+ground*(luminance*.98+6)
+   pixels[i+1]=green*(1-ground)+ground*(luminance*1.10+14)
+   pixels[i+2]=blue*(1-ground)+ground*(luminance*1.23+24)
+  }
+ }
+ g.putImageData(terrain,0,0)
+ themedCoast[index]=texture
+ return texture
+}
+function markerHeight(o){return o.type===14?155:118}
+function fieldMarker(o,t){
+ const dy=markerHeight(o)
+ const r=clamp(7/combatScale,10,31)
+ ctx.save();ctx.translate(o.x,o.y-dy-7*Math.sin(3*t))
+ ctx.fillStyle='#ffda65';ctx.strokeStyle='#4e241b';ctx.lineWidth=1.5/combatScale
+ ctx.beginPath();ctx.moveTo(-r,-r);ctx.lineTo(0,-r*.54);ctx.lineTo(r,-r);ctx.lineTo(0,r*.39);ctx.closePath()
+ ctx.stroke();ctx.fill();ctx.restore()
+}
 function battleView(b,t,arrival){
  const scale=b.fieldScale
  const {cy,height}=seaBounds()
@@ -1628,9 +1889,32 @@ function battleView(b,t,arrival){
  const k=combatScale
  combatY=cy-58*k*scale
  ctx.save();ctx.translate(w/2,combatY);ctx.scale(k,k);ctx.translate(-780,-460)
- ctx.drawImage(coast,780-780*scale,460-460*scale,1536*scale,1024*scale)
+ ctx.drawImage(battleCoast(region()),780-780*scale,460-460*scale,1536*scale,1024*scale)
+ if(['recon','raid','landing'].includes(campaign.mode)){
+  ctx.save()
+  const color=b.defense?'#57e5ac':'#f5743e'
+  ctx.strokeStyle=color+'ce';ctx.fillStyle=color+'28';ctx.lineWidth=1.3/k;ctx.setLineDash([6/k,4/k])
+  for(const o of b.structures)if(o.range){
+   ctx.beginPath();ctx.arc(o.x,o.y,o.range,0,Math.PI*2);ctx.fill();ctx.stroke()
+  }
+  ctx.restore()
+ }
  for(const o of b.barriers)if(o.hp)barrier(o.x1,o.y1,o.x2,o.y2,o.type)
- for(const o of b.structures){
+ const [ex,ey]=b.entry
+ const drift=Math.max(0,1-arrival)*240
+ if(!['landing','recon'].includes(campaign.mode))sailingShip(780+ex*scale+Math.sign(ex)*drift,460+ey*scale+58+drift,132,b.defense)
+ // Use the same painter's order as in the village. Draw command
+ // indicators separately so a unit can pass behind a taller building.
+ const visible=arrival>=1?b.structures.concat(b.army.filter(a=>a.hp)):b.structures.slice()
+ for(const o of visible.sort((a,b)=>a.y-b.y)){
+  if(o.unit!=null){
+   const a=o
+   if(b.rallyUntil>b.elapsed||b.healUntil>b.elapsed)oval(a.x,a.y,28,12,b.healUntil>b.elapsed?'#61f498ae':'#ffb73aaf')
+   if(a===b.focus)oval(a.x,a.y,35,13,'#ff8819')
+   soldier(ctx,images[b.defense?20:s.buildings[0].level>=11?19:s.buildings[0].level>=6?15:14],a.unit,Math.floor(t*5)%4,a.x,a.y,64,a.x<780?1:-1)
+   statusBar(a,45)
+   continue
+  }
   if(!o.hp){
    oval(o.x,o.y,60,21,'#5441339c')
    for(let j=0;j<7;j++)oval(o.x+Math.sin(j)*43,o.y+Math.cos(j*2.2)*12,13,9,'#694d3e')
@@ -1641,21 +1925,17 @@ function battleView(b,t,arrival){
   else{
    const width=o.type===14?196:142
    oval(o.x,o.y+10,width*.49,width*.18,'#3e2e1b77')
-   tile(ctx,17,o.type-14,2,o.x,o.y,width)
+   if(o.type===14)tile(ctx,17,0,2,o.x,o.y,width*(b.boss?1.18:1))
+   else if(o.weapon==='sniper')tile(ctx,17,1,2,o.x,o.y,width)
+   else tile(ctx,16,o.type===16?3:2,o.weapon==='mortar'?2:region(),o.x,o.y,width)
   }
   if(o.hp<o.max*.55)for(let j=0;j<5;j++)oval(o.x+j*3,o.y-70-((t*32+j*13)%70),12,14,'#48382e78')
   statusBar(o,105)
-  if(!b.defense&&(o===b.focus||aiming))targetRing(o,t,false,aiming)
  }
- const [ex,ey]=b.entry
- const drift=Math.max(0,1-arrival)*240
- if(campaign.mode!=='landing')sailingShip(780+ex*scale+Math.sign(ex)*drift,460+ey*scale+58+drift,132,b.defense)
- if(arrival>=1)for(const a of b.army){
-  if(!a.hp)continue
-  if(a===b.focus)oval(a.x,a.y,35,13,'#ff8819')
-  soldier(ctx,images[b.defense?20:s.buildings[0].level>=11?19:s.buildings[0].level>=6?15:14],a.unit,Math.floor(t*5)%4,a.x,a.y,64,a.x<780?1:-1)
-  statusBar(a,45)
-  if(b.defense&&(a===b.focus||aiming))targetRing(a,t,true,aiming)
+ if(!b.finished)for(const o of visible){
+  if(!o.hp)continue
+  if(o.objective&&!aiming&&b.focus!==o)fieldMarker(o,t)
+  if(b.defense===(o.unit!=null)&&(o===b.focus||aiming))targetRing(o,t,b.defense,aiming)
  }
  if(!b.finished)for(const e of b.effects){
   if(e.from){
@@ -1668,6 +1948,7 @@ function battleView(b,t,arrival){
   }
  }
  ctx.restore()
+ flurries(t)
  if(campaign.mode==='landing'){
   worldButtons=beaches.map(([ex,ey],i)=>{
    const x=w/2+ex*k,y=combatY+ey*k
@@ -1676,22 +1957,70 @@ function battleView(b,t,arrival){
   })
  }
 }
+function victoryPennant(t){
+ const {cy,height}=seaBounds(),elapsed=Math.max(0,t-campaign.completedAt)
+ const size=Math.min(height*.57,w*.32,158)
+ if(size<36)return
+ const alpha=Math.min(1,elapsed*3)
+ ctx.save();ctx.translate(w*.5,cy);ctx.globalAlpha=alpha
+ const glow=size*1.35
+ waterLight(0,0,glow,'#f3d577bb')
+ ctx.save();ctx.rotate(t*.08)
+ for(let i=0;i<18;i++){
+  ctx.rotate(Math.PI/9)
+  ctx.beginPath();ctx.moveTo(-2,0);ctx.lineTo(-size*.09,-size);ctx.lineTo(size*.1,-size);ctx.lineTo(1,0);ctx.closePath()
+  ctx.fillStyle='#ffe29e38';ctx.fill()
+ }
+ ctx.restore()
+ paintBadge(ctx,4,0,-size*.1,size*(.82+.18*alpha))
+ if(campaign.rating){
+  const r=size*.192
+  for(let i=0;i<3;i++){
+   ctx.save();ctx.translate((i-1)*r*1.94,size*(i===1?.44:.34));ctx.rotate((i-1)*.25)
+   const filled=i<campaign.rating&&elapsed>.21+i*.16
+   ctx.beginPath()
+   for(let j=0;j<10;j++){
+    const a=j*Math.PI/5,l=(j%2?.5:1)*r
+    ctx.lineTo(l*Math.sin(a),-l*Math.cos(a))
+   }
+   ctx.closePath();ctx.strokeStyle='#4d2a15';ctx.lineWidth=4;ctx.stroke()
+   const shine=ctx.createLinearGradient(0,-r,0,r)
+   shine.addColorStop(0,'#fff9c6');shine.addColorStop(.47,'#ffdc62');shine.addColorStop(1,'#da781b')
+   ctx.fillStyle=filled?shine:'#213848';ctx.fill();ctx.restore()
+  }
+ }
+ ctx.restore()
+}
 function paintCampaign(t){
  ctx.setTransform(d,0,0,d,0,0)
  if(campaign.mode==='map')return seaMap(t)
  oceanBackdrop(t)
+ if(campaign.mode==='trade')return tradeView(t)
  if(campaign.mode==='yard'||campaign.mode==='manifest')return dryDock(t,campaign.mode==='manifest')
- if(campaign.mode==='landing')return battleView(campaign.battle,t,0)
+ if(['landing','recon','raid'].includes(campaign.mode))return battleView(campaign.battle,t,0)
  const b=campaign.battle
  const dt=clamp(t-lastStep,0,.1);lastStep=t
  if(campaign.mode==='fight'&&!campaign.paused){
   campaign.arrival+=dt*.65
   if(campaign.arrival>1)stepBattle(b,dt)
-  const status=aiming?'Artillerie · tik op een doel':campaign.arrival<1?'Ontschepen…':(b.focus?.hp?'Doel gekozen':'Tik op een doel')+' · '+b.army.filter(a=>a.hp).length+' '+(b.defense?'piraten':'soldaten')+' · '+Math.max(0,Math.ceil(65-b.elapsed))+' s'
+  const objectivesLeft=b.structures.filter(o=>o.objective&&o.hp).length
+  const count=b.army.filter(a=>a.hp).length
+  const target=b.defense?'Houd stand':({fort:'Fort',stores:'Depots',guns:'Kanonnen'})[missions[b.id].objective]
+  const order=b.warning>b.elapsed?'Geen gewonden':b.rallyUntil>b.elapsed?'Signaal '+Math.ceil(b.rallyUntil-b.elapsed)+' s':b.enraged?'Snelvuur':target+(b.defense?'':' · '+objectivesLeft)
+  if(b.boss){
+   const bar=$('#atlas progress')
+   bar.value=b.structures[0].hp/b.structures[0].max
+   if(b.enraged&&!bar.parentElement.classList.contains('rapid')){
+    bar.parentElement.classList.add('rapid')
+    bar.previousElementSibling.textContent='Snelvuur!'
+   }
+  }
+  const status=aiming?'Artillerie · tik op een doel':campaign.arrival<1?'Ontschepen…':!b.focus&&b.elapsed<3?'Tik op '+(b.defense?'een aanvaller':'een doel')+' om het vuur te richten':order+'  /  '+count+' '+(b.defense?'piraten':'soldaten')+'  /  '+Math.max(0,Math.ceil(65-b.elapsed))+' s'
   if($('#orders').textContent!==status)$('#orders').textContent=status
   if(b.finished)finishFight(b)
  }
  battleView(b,t,campaign.arrival)
+ if(campaign.mode==='result'&&b.win)victoryPennant(t)
 }
 
 // Separate crowns and trunks keep the sway rooted in the shore.
@@ -1764,133 +2093,181 @@ function tryHouse(){
 }
 function frameRoute(){
  beforeFollowing=[cx,cy,z,manualView]
- const {forest,mill,door,site}=roads()
+ if(s.rail&&railSites(s))trainPosition()
+ const {network,site,paths}=roads()
  if(site.shipment==null)cartTrip(s,null,Date.now(),true)
- const left=Math.min(forest.x,mill.x,door.x)-90,right=Math.max(forest.x,mill.x,door.x)+90
- const top=Math.min(forest.y,mill.y,door.y)-135,bottom=Math.max(forest.y,mill.y,door.y)+52
+ const points=[network.forest,cells[network.saw.cell],cells[site.cell],...paths[0],...paths[1]]
+ const xs=points.map(p=>p.x),ys=points.map(p=>p.y)
+ const left=Math.min(...xs)-85,right=Math.max(...xs)+100
+ const top=Math.min(...ys)-135,bottom=Math.max(...ys)+55
  cx=(left+right)/2;cy=(top+bottom)/2
  z=Math.min(1.45,w/(right-left),(h-126)/(bottom-top));bounds()
 }
 function roads(){
- const saw=s.buildings.find(o=>o.type===1&&o.level)||s.buildings[0]
- const site=s.buildings.find(o=>o.type===14&&o.end)||s.buildings.find(o=>o.end&&o!==saw)||s.buildings.find(o=>o.type===9&&o.level)||s.buildings[0]
- const key=[s.land,site.cell,saw.cell,...s.buildings.map(o=>o.cell+":"+o.level)].join('/')
- if(roadCache?.owner===s&&roadCache.key===key)return roadCache
- const obstacles=s.buildings.map(o=>cells[o.cell])
- const front=b=>({x:cells[b.cell].x,y:cells[b.cell].y+60})
- const forest={x:780-480*islandScale(s.land),y:486}
- // In a rail yard the timber bay is on the west side of the mill. Carts
- // and porters can unload without using the track as their workshop.
- const railMill=railSites(s)?.[1]===saw
- const mill=railMill?walkingRoute({x:cells[saw.cell].x-130,y:cells[saw.cell].y+5},front(saw),obstacles)[0]:front(saw)
- const door=front(site)
- const path=(a,b)=>walkingRoute(a,b,obstacles)
- // Reserve space in front of the mill for the saw bench and the cart.
- // The wheel and pusher share one sprite, centred at each loading bay.
- const [yard,bench,drop]=[
-  {x:forest.x+64,y:forest.y+9},
-  {x:mill.x-44,y:mill.y+22},
-  {x:door.x-31,y:door.y+14}
- ].map(p=>walkingRoute(p,mill,obstacles)[0])
- const paths=[path(yard,bench),path(bench,drop)]
- paths.push([...paths[1]].reverse(),[...paths[0]].reverse())
- const streets=[]
- if(railMill){
-  // Connect neighbouring doorsteps on the same row. Only use a lane
-  // with an unobstructed line of sight across the entire segment.
-  const yards=railSites(s)
-  const rows=s.buildings.filter(b=>!yards.includes(b)).map(front).sort((a,b)=>a.y-b.y||a.x-b.x)
-  for(let i=1;i<rows.length;i++){
-   const a=rows[i-1],b=rows[i]
-   if(a.y!==b.y||b.x-a.x>416)continue
-   if(!obstacles.some(p=>p.x>a.x&&p.x<b.x&&Math.abs(p.y-a.y)<57))streets.push([a,b])
+ const rail=s.rail&&railMap?.owner===s?railMap:null
+ const key=[s.land,...s.buildings.map(o=>o.cell+':'+Number(!!o.level)),JSON.stringify(s.walls)].join('/')
+ if(roadCache?.owner!==s||roadCache.key!==key||roadCache.rail!==rail){
+  const network=planRoads(s,rail)
+  const lanes=[]
+  for(const b of s.buildings)if(b.type===14&&b.level){
+   const path=network.route(network.doors.get(b),network.mill)
+   if(path.length>1)lanes.push({b,paths:[path,[...path].reverse()]})
   }
-  for(const a of rows){
-   const b={x:a.x,y:a.y+186}
-   if(!streets.some(([u,v])=>u.y===b.y&&u.x<b.x&&v.x>b.x))continue
-   if(!obstacles.some(p=>p.y>a.y&&p.y<b.y&&Math.abs(p.x-a.x)<99))streets.push([a,b])
+  // Short forecourts blend the doors into the road edge beneath the
+  // building artwork. They are never used as shortcuts across a plot.
+  const surfaces=[...network.streets]
+  for(const [b,p] of network.doors){
+   const c=cells[b.cell]
+   surfaces.push([p,{x:p.x+(c.x-p.x)*.39,y:p.y+(c.y-p.y)*.39}])
   }
+  surfaces.push([network.yard,network.forest])
+  roadCache={owner:s,key,rail,network,lanes,surfaces}
  }
- return roadCache={owner:s,key,forest,mill,door,site,paths,streets,railMill,lanes:s.buildings.filter(o=>o.type===14&&o.level).map(b=>({b,path:path(front(b),mill)}))}
+ const {network:{doors,mill,saw,route,yard}}=roadCache
+ const site=s.buildings.find(o=>o.type===14&&o.end)||s.buildings.find(o=>o.end&&o!==saw)||s.buildings.find(o=>o.type===9&&o.level)||s.buildings[0]
+ if(site!==roadCache.site){
+  const door=doors.get(site)
+  const paths=[route(yard,mill),route(mill,door)]
+  paths.push([...paths[1]].reverse(),[...paths[0]].reverse())
+  Object.assign(roadCache,{site,door,paths})
+ }
+ return roadCache
 }
+const travelLengths=new WeakMap(),travellers=new WeakMap()
 function along(points,f){
- const lengths=points.slice(1).map((b,i)=>Math.hypot(b.x-points[i].x,b.y-points[i].y))
- let dist=lengths.reduce((a,b)=>a+b,0)*f
- for(let i=0;i<lengths.length;i++){
-  const a=points[i],b=points[i+1],n=lengths[i]
-  if(dist<=n||i===lengths.length-1)return {x:a.x+(b.x-a.x)*dist/(n||1),y:a.y+(b.y-a.y)*dist/(n||1),face:b.x>=a.x?1:-1}
+ let line=travelLengths.get(points)
+ if(!line){
+  const lengths=points.slice(1).map((b,i)=>Math.hypot(b.x-points[i].x,b.y-points[i].y))
+  line={lengths,total:lengths.reduce((a,b)=>a+b,0)}
+  travelLengths.set(points,line)
+ }
+ let dist=line.total*f,face=1
+ for(let i=0;i<line.lengths.length;i++){
+  const a=points[i],b=points[i+1],n=line.lengths[i]
+  if(b.x!==a.x)face=Math.sign(b.x-a.x)
+  if(dist<=n||i===line.lengths.length-1)return {x:a.x+(b.x-a.x)*dist/(n||1),y:a.y+(b.y-a.y)*dist/(n||1),face}
   dist-=n
  }
  return {...points[0],face:1}
 }
-// Render each segment once in its own local frame. Faded shoulders, wear and
-// gravel vary along the path and stay fixed when the camera moves.
+// When a plot moves mid-trip, approach the new road from the current
+// position. Keep the delivery appointment and original order clock.
+function travel(actor,leg,path,f){
+ const last=travellers.get(actor)
+ let trip=last
+ if(!last||last.path!==path||last.leg!==leg||f<last.progress){
+  trip={leg,path,points:path,start:0}
+  if(last?.leg===leg&&f>0&&f<1&&last.progress<=f){
+   const detour=roadCache.network.rejoin(last.point,path.at(-1))
+   if(detour.length){trip.points=detour;trip.start=f}
+  }
+  travellers.set(actor,trip)
+ }
+ trip.progress=f
+ trip.point=along(trip.points,(f-trip.start)/(1-trip.start))
+ return trip.point
+}
+// Render each segment once in its own local frame. Paint shoulders below
+// all the road surfaces, so forks meet without a dark seam across the lane.
 const villagePaths=new WeakMap()
 function trailStrip(a,b,paved){
  const length=Math.hypot(b.x-a.x,b.y-a.y)
  let seed=(a.x*151+a.y*421+b.x*107+b.y*257)>>>0
  const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
  const strip=document.createElement('canvas')
- strip.width=Math.ceil(length+36);strip.height=38
+ strip.width=Math.ceil(length+36);strip.height=84
  const g=strip.getContext('2d')
- g.translate(18,19)
- const height=paved?10:9
- for(let x=-10;x<=length+10;x+=2){
-  const center=1.2*Math.sin(x*.069)+random()-.5
-  const spread=height+1.4*Math.sin(x*.13)+2*random()
-  g.globalAlpha=clamp(Math.min(x+10,length+10-x)/14,0,1)
-  g.fillStyle=paved?'#70503847':'#85481d51'
-  g.fillRect(x,center-spread-1,4,spread*2+3)
-  g.fillStyle=paved?'#a48b6bbc':'#c88745bb'
-  g.fillRect(x,center-spread+1,3,spread*2-2)
-  g.fillStyle=paved?'#c5b194ce':'#ecc17fbe'
-  g.fillRect(x,center-spread+3,3,spread*2-6)
+ g.translate(18,21)
+ function dab(x,y,w,h,tint){
+  g.fillStyle=tint;g.beginPath();g.ellipse(x,y,w,h,0,0,Math.PI*2);g.fill()
  }
- g.globalAlpha=1
+ const center=x=>1.15*Math.sin(x*.042)+.45*Math.sin(x*.17)
+ for(let x=0;x<=length;x+=2){
+  const y=center(x),r=(paved?8.2:7.3)+random()*1.8
+  dab(x,y,10,r+3+random()*3,'#63522618')
+  dab(x,y+.9,8,r+1.5,paved?'#473c2a43':'#85501c2b')
+  dab(x,y,8,r+.5,paved?'#93795599':'#ae733a51')
+  for(const side of [-1,1]){
+   const edge=y+side*(r+random()*6)
+   dab(x,edge,1+random()*2,.8+random(),random()>.5?'#78832679':'#e6b97457')
+   if(random()<.18){
+    dab(x,edge,1.8,1.4,'#584326a8')
+    dab(x,edge-.7,1.6,1,'#eed0a6bc')
+   }
+  }
+ }
+ g.translate(0,42)
+ for(let x=0;x<=length;x+=2){
+  const y=center(x),r=(paved?7.2:6.4)+random()*1.5
+  dab(x,y,6,r,paved?'#a79377ba':'#ca904db0')
+  dab(x,y,5,r-1.6,paved?'#bfaa87ab':'#e4b571a6')
+ }
  if(paved)for(let row=-1;row<=1;row++){
-  for(let x=(row+1)%2*4;x<length-6;){
-   const width=6+random()*5,y=row*5-2+random()
-   g.fillStyle='#59433077';g.fillRect(x,y,width,4)
+  for(let x=(row+1)%2*4;x<length-4;){
+   const width=5+random()*5,y=row*4.8-2+random()*.8+center(x)
+   g.fillStyle='#5943308a';g.fillRect(x,y,width,4)
    g.fillStyle=['#a38f77','#bba687','#dfc8a9','#c9b099'][Math.floor(random()*4)]
    g.fillRect(x,y-.8,width,4)
+   g.fillStyle='#fff0c76b';g.fillRect(x,y-1,width-1,1)
    x+=width+1
   }
- }
- for(let i=0;i<length*1.6;i++){
-  const x=random()*length,y=(random()-.5)*27
-  g.fillStyle=['#5c351b4a','#fff2c461','#97644266','#f8eabd52'][i%4]
-  g.fillRect(x,y,1+random()*2,1.3)
-  if(Math.abs(y)>11&&random()<.24){
-   g.fillStyle='#739129aa';g.fillRect(x,y,2,2)
+ }else for(let x=3;x<length;x+=2+random()*10){
+  const y=center(x)
+  for(const side of [-1,1]){
+   const track=y+side*(2.5+random()*1.6),size=2+random()*5
+   dab(x,track,size,1.1,'#89512a30')
+   dab(x,track+.9,size*.8,.7,'#ffe7a540')
   }
  }
- return {strip,x:a.x,y:a.y,angle:Math.atan2(b.y-a.y,b.x-a.x)}
+ for(let i=0;i<length*1.35;i++){
+  const x=random()*length,y=center(x)+(random()-.5)*17
+  g.fillStyle=['#5c351b4a','#fff2c461','#97644266','#f8eabd52'][i%4]
+  g.fillRect(x,y,.6+random()*2,.7+random())
+ }
+ return {strip,x:a.x,y:a.y,angle:Math.atan2(b.y-a.y,b.x-a.x),paved}
 }
-function roadLine(points){
+function roadLine(points,layer){
  const paved=s.buildings[0].level>=6
  let item=villagePaths.get(points)
  if(!item||item.paved!==paved){
-  // The actual cart stops short of the building so its front stays clear.
-  // Carry the footpath from the unloading bay to the doorstep.
-  const path=points.slice()
-  const {paths,forest,mill,door}=roadCache
-  if(points===paths[0]){
-   path.unshift({x:forest.x+5,y:forest.y})
-   path.push(roadCache.railMill?{x:mill.x+45,y:mill.y+10}:{x:mill.x-9,y:mill.y-38})
-  }else if(points===paths[1]){
-   path.push({x:door.x-9,y:door.y-38})
-  }else if(!roadCache.streets.includes(points)||points[0].y===points[1].y){
-   const first=points[0],last=points.at(-1)
-   path.unshift({x:first.x,y:first.y-38})
-   path.push({x:last.x,y:last.y-38})
-  }
-  item={paved,pieces:path.slice(1).map((b,i)=>trailStrip(path[i],b,paved))}
+  item=trailStrip(points[0],points[1],paved)
   villagePaths.set(points,item)
  }
- for(const {strip,x,y,angle} of item.pieces){
-  ctx.save();ctx.translate(x,y);ctx.rotate(angle)
-  ctx.drawImage(strip,-18,-19);ctx.restore()
+ const {strip,x,y,angle}=item
+ ctx.save();ctx.translate(x,y);ctx.rotate(angle)
+ ctx.drawImage(strip,0,layer*42,strip.width,42,-18,-21,strip.width,42)
+ ctx.restore()
+}
+// Retaining walls on the approaches. The rail bed is drawn uninterrupted
+// above the tunnel, with the people and cart hidden beneath it.
+function underpass(a,b){
+ const dx=b.x-a.x,dy=(b.y-a.y)/railSlope
+ const length=Math.hypot(dx,dy)
+ ctx.save();ctx.translate(a.x,a.y);ctx.scale(1,railSlope);ctx.rotate(Math.atan2(dy,dx))
+ const dark=ctx.createLinearGradient(0,0,length,0)
+ dark.addColorStop(0,'#947b59');dark.addColorStop(.21,'#261e19');dark.addColorStop(.79,'#261e19');dark.addColorStop(1,'#947b59')
+ ctx.fillStyle=dark;ctx.fillRect(-2,-13,length+4,26)
+ for(const x of [0,length]){
+  ctx.save();ctx.translate(x,0);if(x)ctx.scale(-1,1)
+  for(const y of [-17,12]){
+   ctx.fillStyle='#382e21';ctx.fillRect(-4,y,31,7)
+   for(let j=0;j<3;j++){
+    ctx.fillStyle='#aa9572';ctx.fillRect(-3+j*10,y,9,5)
+    ctx.fillStyle='#e2c89b';ctx.fillRect(-3+j*10,y,9,1.5)
+   }
+   ctx.fillStyle='#4e3924';ctx.fillRect(-5,y-1,7,8)
+   ctx.fillStyle='#f6d096';ctx.fillRect(-4,y,5,4)
+  }
+  ctx.restore()
  }
+ ctx.restore()
+}
+function belowTrack(p,tunnels){
+ return tunnels.some(([a,b])=>{
+  const dx=b.x-a.x,dy=b.y-a.y
+  const k=((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy)
+  return k>.15&&k<.85&&Math.hypot(p.x-a.x-k*dx,p.y-a.y-k*dy)<1
+ })
 }
 function timber(i,x,y,width){
  const [u,v,sw,sh]=[[0,0,415,469],[440,0,387,471],[850,0,408,469],[0,502,408,296],[413,480,423,319],[840,480,421,320],[0,822,410,425],[417,817,398,430],[819,808,442,439]][i]
@@ -1908,33 +2285,39 @@ function wagon(p,t,load,moving){
  ctx.restore()
 }
 function woodRoute(t){
- const {forest,mill,door,site,paths,lanes,streets}=roads()
+ const {network:{tunnels,forest,mill,posts,yard},door,site,paths,lanes,surfaces}=roads()
  const now=Date.now(),elapsed=(now-(site.shipment??0))/1000
  const {elapsed:a,leg,progress:f,cargo:load}=cartTrip(s,site.shipment,now,!!$('#intro'))
  const items=[]
- for(const path of [...streets,paths[0],paths[1],...lanes.filter(l=>l.b!==site).map(l=>l.path)])roadLine(path)
+ for(const layer of [0,1])for(const path of surfaces)roadLine(path,layer)
+ for(const [a,b] of tunnels)underpass(a,b)
  for(const lane of lanes){
-  const cycle=Math.max(0,now-lane.b.settled)%20000/20000
-  const returning=cycle>=.5
-  const worker=along(lane.path,returning?2-2*cycle:2*cycle)
-  const face=returning?-worker.face:worker.face
-  items.push({...worker,draw:()=>{
-   person({...worker,face,walking:true,job:0,time:t})
+  // The trip includes time to collect the planks and drop them at home.
+  const cycle=Math.max(0,now-(lane.b.settled??now))%20000/1000
+  const returning=cycle>=10
+  const progress=clamp((cycle%10-.8)/8.4,0,1)
+  const leg=Number(returning)
+  const worker=travel(lane.b,leg,lane.paths[leg],progress)
+  const face=worker.face
+  if(!belowTrack(worker,tunnels))items.push({...worker,draw:()=>{
+   person({...worker,face,walking:progress>0&&progress<1,job:0,time:t})
    if(returning){
-    ctx.save();ctx.translate(worker.x,worker.y-14);ctx.scale(.72,.72);cargo(true);ctx.restore()
+    ctx.save();ctx.translate(worker.x+face*10,worker.y-9);ctx.scale(.60,.44);cargo(true);ctx.restore()
    }
   }})
-  const home=cells[lane.b.cell]
-  items.push({x:home.x+54,y:home.y+20,job:1,face:-1,time:t+lane.b.cell})
+  const home=posts.get(lane.b)[1]
+  if(home)items.push({...home,job:1,face:home.x<cells[lane.b.cell].x?1:-1,time:t+lane.b.cell})
  }
- const p=along(paths[leg],f)
+ const blocked=!mill||!door
+ const p=blocked?{...yard,face:1}:travel(s,leg,paths[leg],f)
  const cartX=p.x+15*p.face
- items.push({...p,draw:()=>wagon(p,t,load,f>0&&f<1)})
+ if(!belowTrack(p,tunnels))items.push({...p,draw:()=>wagon(p,t,blocked?0:load,!blocked&&f>0&&f<1)})
  items.push({...forest,draw:()=>{
   ctx.save();ctx.translate(forest.x,forest.y)
   oval(0,0,21,6,'#43261255')
   timber(1,0,2,33)
-  if(a<3||a>15){
+  if(blocked)timber(0,0,0,111)
+  else if(a<3||a>15){
    if(a<3)ctx.rotate(Math.pow(clamp((a-2.25)/.75,0,1),2)*1.38)
    if(a>15)ctx.scale((a-15)/5,(a-15)/5)
    timber(a>15&&a<17?2:0,0,0,111)
@@ -1942,13 +2325,17 @@ function woodRoute(t){
   ctx.restore()
  }})
  items.push({x:forest.x-28,y:forest.y+4,face:1,job:1,helper:'forest',time:a<3?t:Math.sin(t*1.1)*.025+.08})
+ if(blocked){
+  if(followWood||site.shipment!=null&&elapsed<20)journeyText='Houtkar geblokkeerd · maak een doorgang vrij'
+  return items
+ }
  // Visible handoffs. Neither the empty cart nor the inbound trip carries boards.
  if(a>=3&&a<3.6)items.push({y:p.y+1,draw:()=>{
   const u=(a-3)/.6
   timber(6,cartX-14*p.face*(1-u),p.y-17*u-8*Math.sin(Math.PI*u),25)
  }})
  if(a>=7&&a<10)items.push({y:p.y+1,draw:()=>{
-  const tableX=mill.x+22,tableY=mill.y+23
+  const tableX=mill.x+54*p.face,tableY=mill.y+3
   timber(8,tableX,tableY,58)
   const u=clamp((a-7)/.55,0,1)-clamp((a-9.45)/.55,0,1)
   const x=cartX+(tableX-cartX)*u
@@ -1958,9 +2345,12 @@ function woodRoute(t){
    oval(tableX-18*r,tableY-35-r*(1-r)*(65+k*4),1.2,1,'#ffd174')
   }
  }})
- if(a>=14&&a<18)items.push({y:p.y+1,draw:()=>{
+ if(a>=14&&a<18)items.push({y:door.y+1,draw:()=>{
   const u=clamp((a-14)/.65,0,1)
-  timber(7,cartX+(door.x+22-cartX)*u,p.y-16+(door.y+10-p.y)*u-16*Math.sin(Math.PI*u),25+9*u)
+  const {face}=along(paths[1],1)
+  const x=door.x+(15+27*u)*face,y=door.y-6*u
+  if(u>.8)oval(x,y,17,5,'#35261362')
+  timber(7,x,y-16*(1-u)-16*Math.sin(Math.PI*u),25+9*u)
  }})
  if(followWood||site.shipment!=null&&elapsed<20){
   journeyText=a<3?'1 · Boom vellen':a<3.6?'1 · Stammen laden':a<7?'2 · Stammen vervoeren':a<10?'3 · Planken zagen':a<14?'4 · Planken leveren':site.end?'5 · Timmeren':'5 · Voorraad aanvullen'
@@ -1993,20 +2383,87 @@ function sailingShip(x,y,size,enemy=false){
  if(!enemy&&activeShip(s)!=null)return drawVessel(activeShip(s),x,y-size*.12,size)
  tile(ctx,17,enemy?1:0,1,x,y,size)
 }
-function yard(i,message=''){
+function tradeOffice(i=s.voyage?.route??0){
+ const route=tradeRoutes[i]
+ stage('Handelsroute · '+islands[route.id])
+ campaign={mode:'trade',route:i}
+ if(s.voyage){
+  const remaining=tradeRemaining(s)
+  campaign.returned=!remaining
+  $('#orders').innerHTML='<b id="returnTime"></b><small>'+route.reward+' min bouwtijd na het lossen</small>'
+  command(remaining&&testing?'Direct lossen':'Los de handelsbrik',()=>{
+   const reward=unloadTrade(s,testing)
+   if(!reward)return
+   persist();goHome();note('Handelsbrik gelost · +'+reward+' min bouwtijd')
+  },true).disabled=!!remaining&&!testing
+ }else{
+  const open=s.won.includes(route.id),owned=s.fleet?.includes(0)
+  $('#orders').innerHTML='<b>'+clock(route.minutes*60000)+' varen · '+route.reward+' min bouwtijd</b><small>'+(open?(testing?'Gratis testvaart':costLine(cargoCost(s,i))):'Bevrijd eerst '+islands[route.id])+'</small>'
+  command('‹ Vorige',()=>tradeOffice((i+2)%3))
+  if(!open)command('Naar kaart',()=>visit(route.id),true)
+  else if(!owned)command('Bouw handelsbrik',()=>yard(0,'',i),true)
+  else command('Uitvaren',()=>{
+   tick()
+   const error=dispatch(s,i,testing)
+   if(error){
+    const small=$('#orders small')
+    small.innerHTML=error+' · '+costLine(cargoCost(s,i))
+    return
+   }
+   persist();tradeOffice(i)
+  },true)
+  command('Volgende ›',()=>tradeOffice((i+1)%3))
+ }
+ command('Haven',()=>{goHome();portMenu()})
+}
+function tradeView(t){
+ const route=tradeRoutes[campaign.route],remaining=tradeRemaining(s)
+ if(s.voyage){
+  if(remaining===0&&!campaign.returned)return tradeOffice()
+  const label=remaining?'Terug over '+clock(remaining):'Je handelsbrik ligt aan de kade'
+  if($('#returnTime').textContent!==label)$('#returnTime').textContent=label
+ }
+ const {cy,height}=seaBounds(),portrait=height>w
+ const r=Math.min(w*(portrait?.43:.23),height*(portrait?.27:.64))
+ const a={x:w*(portrait?.29:.18),y:cy+height*(portrait?.26:.03)}
+ const b={x:w*(portrait?.69:.82),y:cy-height*(portrait?.29:.12)}
+ const offshore=r*(portrait?.74:.82)
+ const sail=f=>({x:a.x+offshore+(b.x-a.x-2*offshore)*f+Math.sin(Math.PI*f)*r*(portrait?.15:0),y:a.y+r*.06+(b.y-a.y)*f+Math.sin(Math.PI*f)*r*(portrait?.03:.22)})
+ ctx.save();ctx.beginPath()
+ for(let n=0;n<=40;n++){const {x,y}=sail(n/40);ctx.lineTo(x,y)}
+ ctx.strokeStyle='#ffe697b0';ctx.lineWidth=2;ctx.lineCap='round';ctx.setLineDash([3,8]);ctx.lineDashOffset=-t*6;ctx.stroke()
+ ctx.restore()
+ for(const loc of [a,b])waterLight(loc.x,loc.y,r*.9,'#41f3c8b3')
+ tile(ctx,17,1,3,a.x,a.y,r)
+ tile(ctx,17,s.land>=11?2:0,0,a.x-r*.14,a.y,r*.45)
+ tile(ctx,17,route.id?2:0,3,b.x,b.y,r)
+ tile(ctx,17,1,0,b.x-r*.16,b.y+r*.04,r*.34)
+ chartName('Thuis',a.x,a.y+r*.25+15,false)
+ chartName(islands[route.id],b.x,b.y+r*.25+15,true)
+ const fraction=s.voyage?1-remaining/(route.minutes*60000):.25
+ const location=sail(1-Math.abs(2*fraction-1))
+ ctx.save();ctx.translate(location.x,location.y+3*Math.sin(t*1.45))
+ if((fraction<.5)!==portrait)ctx.scale(-1,1)
+ drawVessel(0,0,0,r*.58)
+ ctx.restore();seaBirds(t)
+}
+function yard(i,message='',tradeRoute){
  const v=vessels[i],owned=s.fleet?.includes(i),active=activeShip(s)===i,locked=s.buildings[0].level<v.level
+ const atSea=i===0&&!!s.voyage
  stage('Scheepswerf · '+v.name)
  campaign={mode:'yard',i}
  const cost=v.cost.map((n,k)=>n?n+' '+resources[k].toLowerCase():'').filter(Boolean).join(' · ')
  $('#orders').textContent=message||v.perk+' · '+(locked?'Vanaf stadhuis '+v.level:active?'Vlaggenschip':owned?'In bezit':testing?'Gratis testbouw':'Stadhuis '+v.level+' · '+cost)
  command('‹ Vorige',()=>yard((i+2)%3))
- command(locked?'Stadhuis '+v.level+' nodig':active?'In de vaart':owned?'Kies schip':'Bouw schip',()=>{
+ command(atSea?'Op handelsvaart':locked?'Stadhuis '+v.level+' nodig':active?'In de vaart':owned?'Kies schip':'Bouw schip',()=>{
   const error=launchShip(s,i,testing)
   if(!error)persist()
-  yard(i,error)
- },true).disabled=active||locked
+  if(!error&&i===0&&tradeRoute!=null)return tradeOffice(tradeRoute)
+  yard(i,error,tradeRoute)
+ },true).disabled=active||locked||atSea
  command('Volgende ›',()=>yard((i+1)%3))
- command('Wereldkaart',openWorld)
+ if(tradeRoute!=null||atSea)command('Handelsroutes',()=>tradeOffice(tradeRoute))
+ else command('Wereldkaart',()=>visit(Math.min(frontier(s),missions.length-1)))
 }
 
 // Feather the outside of each isometric foundation into the painted grass.
@@ -2059,11 +2516,7 @@ function trainPosition(){
  const old=railMap.previous
  if(old&&old.leg===leg&&stop<0&&old.stop<0&&a>=old.a){
   if(old.join===undefined){
-   let best=Infinity
-   for(let q=Math.min(start,end);q<=Math.max(start,end);q+=4){
-    const loc=at(q),score=Math.hypot(loc.x-old.p.x,loc.y-old.p.y)+.02*Math.abs(q-d)
-    if(score<best){best=score;old.join=q}
-   }
+   old.join=railJoin(railMap,old,start,end,d)
    old.progress=progress
   }
   d=old.join+(end-old.join)*(progress-old.progress)/Math.max(1e-8,1-old.progress)

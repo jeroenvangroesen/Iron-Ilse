@@ -330,3 +330,47 @@ section[data-mode=preview]{display:flex;flex-wrap:wrap;justify-content:center;al
 @media(min-width:1231px) and (min-height:571px){
  #journey.freight{top:calc(var(--safe-y) + 6px);left:44%}
 }
+
+/* Sea chart and orders */
+#atlas{display:flex;align-items:center;gap:6px;flex-shrink:0}
+#atlas small{padding:5px 6px;border-radius:10px;color:var(--gold);background:#071d28ce}
+#atlas button{min-width:42px;padding:0 10px;font:700 26px/1 Georgia,serif}
+#atlas button:disabled{opacity:.52}
+#orders{max-width:min(660px,100%);line-height:1.35}
+#orders b{font:700 1.18em/1.25 var(--serif);color:var(--gold)}
+#orders small{font-size:.92em;margin-top:3px}
+#orders .starStrip{font-size:1.05em;letter-spacing:1px;color:#ffc752;white-space:nowrap;margin-left:.3em}
+#orders .starStrip i{color:#5d7983;font-style:normal}
+#orders small:empty{display:none}
+#theatre[data-scene="result"] #orders div{margin:4px auto;max-width:48ch}
+#menu.alert,#port.alert{position:relative}
+.alert::after{content:'';position:absolute;top:-3px;right:-4px;width:11px;height:11px;border:2px solid #ffdc80;border-radius:50%;background:#c74125;box-shadow:0 2px 6px #0009}
+.entry.claim{border-color:var(--gold);background:linear-gradient(145deg,#294b46,#0d3940)}
+.entry.claim small{color:var(--gold)}
+.entry:disabled:after{display:none}
+@media(max-width:1140px){#guide{top:var(--below)}}
+@media(max-width:480px){
+ #atlas{gap:4px}
+ #atlas button{min-width:35px;padding:0}
+ #atlas small{display:none}
+ #headline{font-size:15px;line-height:1.12;padding-inline:6px;min-width:0}
+ #commands button{font-size:12px;padding:6px 9px}
+ #theatre[data-scene=fight] #commands{display:grid;grid-template-columns:repeat(2,1fr)}
+}
+@media(max-height:500px){
+ #controls{gap:6px}
+ #orders{padding-block:5px}
+ #theatre[data-scene=map] #orders small{display:inline;margin-left:10px}
+ #theatre[data-scene=map] #orders{font-size:12px}
+ #commands button{padding-inline:10px}
+}
+.samples .finalTrial{grid-column:1/-1;flex-direction:row;align-items:center;gap:12px}
+.finalTrial .art{width:44px}
+.boss{display:grid;gap:4px;justify-items:center;border:1px solid var(--trim);background:#091e2cf5;border-radius:10px;padding:5px 12px;color:#ffe4a8;font-size:13px;width:clamp(112px,28vw,210px);text-align:center}
+.boss progress{display:block;width:100%;height:7px;margin:0;accent-color:#ffc453}
+.boss progress::-webkit-progress-value{background:#ffbb40}
+.boss.rapid{border-color:#ff8251;color:#ffad7d}
+.boss.rapid progress::-webkit-progress-value{background:#f76438}
+@media(max-width:500px){
+ .boss{font-size:11px;padding:6px;max-width:29vw}
+}

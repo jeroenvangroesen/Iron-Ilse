@@ -1,4 +1,4 @@
-import {cells} from './rules.js'
+import {cells} from './rules.js?v=080'
 
 // Scene time starts when the village becomes visible. A house order has
 // its own clock, which keeps running when the player leaves or reloads.
@@ -83,12 +83,17 @@ export function walkingRoute(from,to,obstacles){
  return route.reverse()
 }
 
-export function walk(worker,goal,buildings,dt){
- const key=[goal.x,goal.y,...buildings.map(b=>b.cell)].join('/')
- if(key!==worker.key){
-  const route=walkingRoute(worker,goal,buildings.map(b=>cells[b.cell]))
-  const start=route.shift()
-  Object.assign(worker,{x:start.x,y:start.y,key,route})
+export function walk(worker,goal,buildings,dt,network=null){
+ const key=network?goal:[goal.x,goal.y,...buildings.map(b=>b.cell)].join('/')
+ if(key!==worker.key||network!==worker.network){
+  const route=network?network.rejoin(worker,goal):walkingRoute(worker,goal,buildings.map(b=>cells[b.cell]))
+  const start=route[0]
+  // Stay put if a wall has actually isolated this worker. A newly placed
+  // building may also displace a worker to the nearest free plot edge.
+  if(start){
+   worker.x=start.x;worker.y=start.y;route.shift()
+  }
+  Object.assign(worker,{key,network,route})
  }
  let remaining=125*dt
  while(worker.route.length){

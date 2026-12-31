@@ -20,7 +20,7 @@ export const plots=level=>cells.slice(0,plotCount(level))
 export const harborAtScale=scale=>({x:780+446*scale,y:460+286*scale})
 export const harbor=level=>harborAtScale(islandScale(level))
 export function fresh(now){
- return {version:3,land:1,walls:{},research:[0,0,0,0],medals:0,charted:1,won:[],reports:[],recruits:0,troops:[0,0,0],time:now,stock:[110,0,0,0],buildings:[0,1].map((type,i)=>({type,level:1,cell:cells.findIndex(c=>c.x===[780,572,988,780][i]&&c.y===[460,460,460,584][i])}))}
+ return {version:3,land:1,fleet:[],walls:{},research:[0,0,0,0],medals:0,charted:1,won:[],reports:[],recruits:0,troops:[0,0,0],time:now,stock:[110,0,0,0],buildings:[0,1].map((type,i)=>({type,level:1,cell:cells.findIndex(c=>c.x===[780,572,988,780][i]&&c.y===[460,460,460,584][i])}))}
 }
 export const cap=(s,i)=>300*s.buildings[0].level+s.buildings.reduce((n,b)=>n+(b.type===9+i?300*b.level:0),0)
 export function expand(s){
@@ -59,25 +59,45 @@ export function capacity(s,type){
  return {used,limit,next:levels[used]}
 }
 export const unlocked=(s,type)=>unlockLevel[type]<=s.buildings[0].level||s.buildings.some(b=>b.type===type)
-export const duration=l=>[10,45,120,300,1200,3600,7200,14400,21600,28800,28800,28800,28800,28800,28800,36000,43200,50400,57600,64800][l]*1000
+export const duration=l=>[10,45,120,300,1200,3600,7200,14400,21600,28800,28800,28800,28800,28800,28800,28800,28800,28800,28800,28800][l]*1000
 export const housing=s=>s.buildings.reduce((n,b)=>n+(b.type===5?b.level*4:b.type===6?b.level*3:0),0)
 export const units=[
  {name:'Speerwerper',food:20,seconds:30},
  {name:'Boogschutter',food:30,seconds:45},
  {name:'Schilddrager',food:40,seconds:60}
 ]
+export const trainees=s=>s.buildings.reduce((n,b)=>n+(b.training?1+(b.line?.length||0):0),0)
+export function recruitSite(s){
+ const ready=s.buildings.filter(b=>b.type===5&&b.level&&!b.end&&!b.planned&&(b.line?.length||0)<5)
+ const wait=b=>(b.training||0)+(b.line||[]).reduce((sum,i)=>sum+units[i].seconds*1000,0)
+ return ready.sort((a,b)=>wait(a)-wait(b))[0]
+}
+export function enlist(s,i,test=false){
+ if(s.recruits+trainees(s)>=housing(s))return 'Kazerne vol'
+ const b=recruitSite(s)
+ if(!b)return 'Geen vrije plaats in de opleidingsrij'
+ if(!b.training)return train(s,b,test,i)
+ if(!Number.isInteger(i)||!units[i])return 'Onbekende troep'
+ if(!pay(s,[0,0,units[i].food,0],test))return 'Je hebt '+units[i].food+' graan nodig'
+ ;(b.line??=[]).push(i)
+}
 export function graduate(s,b){
  if(!b.training)return
  s.troops[b.unit??0]++
  s.recruits++
- delete b.training
- delete b.unit
+ if(b.line?.length){
+  b.unit=b.line.shift()
+  b.training+=units[b.unit].seconds*1000
+  if(!b.line.length)delete b.line
+ }else{
+  delete b.training;delete b.unit
+ }
 }
 export function train(s,b,test=false,unit=0){
  if(!Number.isInteger(unit)||!units[unit])return 'Onbekende troep'
  const {food,seconds}=units[unit]
- if(b.type!==5||!b.level||b.end||b.training)return 'Kazerne bezet'
- if(s.recruits+s.buildings.filter(o=>o.training).length>=housing(s))return 'Kazerne vol'
+ if(b.type!==5||!b.level||b.end||b.training||b.planned)return 'Kazerne bezet'
+ if(s.recruits+trainees(s)>=housing(s))return 'Kazerne vol'
  if(!test&&s.stock[2]<food)return 'Je hebt '+food+' graan nodig'
  if(!test)s.stock[2]-=food
  b.unit=unit
@@ -95,7 +115,8 @@ export function requirement(s,b){
   if(used>=limit)return next?(used?'Extra bij stadhuis ':'Vanaf stadhuis ')+next:'Maximum bereikt'
  }
  if(b.end)return 'In aanbouw'
- if(b.type===14&&!b.end&&s.buildings.some(o=>o.type===14&&o.end))return "Wacht op de houtkar"
+ if(b.planned)return 'Bouwrij · plek '+b.planned
+ if(b.type===14&&!b.end&&s.buildings.some(o=>o.type===14&&(o.end||o.planned)))return "Wacht op de houtkar"
  if(b.training)return 'Rekruut in opleiding'
  if(b.level>=20)return 'Hoogste niveau bereikt'
  if(b.type){
@@ -121,7 +142,7 @@ export function advance(s,now){
  freight(s,next,delta)
  s.stock=s.stock.map((v,i)=>Math.min(cap(s,i),v+Math.max(0,delta[i])))
  s.time=next
- for(const b of s.buildings)if(b.training<=next)graduate(s,b)
+ for(const b of s.buildings)while(b.training<=next)graduate(s,b)
  for(const b of s.buildings)if(b.end<=next)completeBuild(s,b)
  }
 }
@@ -140,10 +161,34 @@ export function order(s,b,cell=b.cell,test=false){
  if(cost.some((v,i)=>v>s.stock[i]))return 'Onvoldoende voorraad'
  s.stock=s.stock.map((v,i)=>v-cost[i])
  b.cell=cell
+ beginBuild(s,b)
+ if(!b.level)s.buildings.push(b)
+}
+function beginBuild(s,b){
  b.worker=s.buildings.some(o=>o.end&&o.worker===0)?1:0
  b.end=s.time+buildTime(b)
  if(b.type===14)b.shipment=s.time
- if(!b.level)s.buildings.push(b)
+}
+
+// Pay once when reserving an upgrade. Starting at the completion timestamp
+// keeps the outcome identical for offline and foreground construction.
+export const buildingQueue=s=>s.buildings.filter(b=>b.planned).sort((a,b)=>a.planned-b.planned)
+export function reserve(s,b,test=false){
+ if(!s.buildings.includes(b)||!b.level||!b.type)return 'Kies een bestaand gebouw'
+ const reason=requirement(s,b)
+ if(reason)return reason
+ if(free(s))return order(s,b,b.cell,test)
+ const n=buildingQueue(s).length
+ if(n>=3)return 'Bouwrij vol'
+ if(!pay(s,price(b.type,b.level),test))return 'Onvoldoende voorraad'
+ b.planned=n+1
+}
+export function accelerate(s,b){
+ if(!s.buildings.includes(b)||!b.end||!s.credit)return
+ const used=Math.min(s.credit,b.end-s.time)
+ s.credit-=used;b.end-=used
+ if(b.end===s.time)completeBuild(s,b)
+ return used
 }
 
 // A shared boundary has one stable key, also after the island grows.
@@ -170,6 +215,12 @@ function completeBuild(s,b){
  if(b.type===14){b.settled??=s.time;delete b.shipment;delete b.delivered}
  delete b.worker
  delete b.end
+ const [next,...rest]=buildingQueue(s)
+ if(next){
+  delete next.planned
+  for(const item of rest)item.planned--
+  beginBuild(s,next)
+ }
 }
 
 export const vessels=[
@@ -177,10 +228,11 @@ export const vessels=[
  {name:'Fregat',level:6,cost:[320,80,40,120],perk:'1 extra artillerieschot'},
  {name:'Pantserkruiser',level:11,cost:[440,240,100,620],perk:'2 extra artillerieschoten'}
 ]
-export const activeShip=s=>s.buildings[0].level>=vessels[s.flagship]?.level?s.flagship:null
+export const activeShip=s=>s.flagship===0&&s.voyage?null:s.buildings[0].level>=vessels[s.flagship]?.level?s.flagship:null
 export function launchShip(s,i,test=false){
  const v=vessels[i]
  if(!v)return 'Onbekend schip'
+ if(i===0&&s.voyage)return 'Handelsbrik bezet'
  if(s.buildings[0].level<v.level)return 'Stadhuis '+v.level+' nodig'
  s.fleet??=[]
  if(!s.fleet.includes(i)){
@@ -227,4 +279,32 @@ function freight(s,next,delta){
  rail.start+=trips*period
  rail.load=level
  account(0,railClock(s,next),level)
+}
+
+// A trade run exchanges stock for construction time. The only trading brig
+// cannot be in two places at once. The starter boat is always available.
+export const tradeRoutes=[
+ {id:0,minutes:20,reward:4,goods:[70,0,45,0]},
+ {id:5,minutes:75,reward:16,goods:[0,115,75,30]},
+ {id:11,minutes:180,reward:45,goods:[145,100,100,120]}
+]
+export const cargoCost=(s,route)=>tradeRoutes[route].goods.map(v=>v*s.land)
+export function tradeRemaining(s){
+ if(!s.voyage)return 0
+ return Math.max(0,s.voyage.start+tradeRoutes[s.voyage.route].minutes*60000-s.time)
+}
+export function dispatch(s,i,test=false){
+ if(!Number.isInteger(i)||!tradeRoutes[i])return 'Onbekende bestemming'
+ if(s.voyage)return 'Handelsbrik bezet'
+ if(!s.fleet?.includes(0))return 'Bouw eerst een handelsbrik'
+ if(!s.won.includes(tradeRoutes[i].id))return 'Bevrijd eerst dit eiland'
+ if(!pay(s,cargoCost(s,i),test))return 'Onvoldoende voorraad'
+ s.voyage={route:i,start:s.time}
+}
+export function unloadTrade(s,test=false){
+ if(!s.voyage||(!test&&tradeRemaining(s)>0))return
+ const {reward}=tradeRoutes[s.voyage.route]
+ s.credit=(s.credit||0)+reward*60000
+ delete s.voyage
+ return reward
 }

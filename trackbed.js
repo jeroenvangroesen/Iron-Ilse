@@ -1,6 +1,6 @@
 // Lay out the sleepers and the gauge on the unprojected ground. The camera
 // then foreshortens the whole bed, including the stones between the rails.
-import {railSlope,gauge} from './railway.js?v=071'
+import {railSlope,gauge} from './railway.js?v=080'
 const bedSlope=railSlope
 const halfGauge=gauge/2
 const bedRoutes=new WeakMap()
@@ -74,6 +74,7 @@ function bedGeometry(ctx,points){
  const gravel=ctx.createPattern(bedArt.ballast,'repeat')
  gravel.setTransform(new DOMMatrix().scale(.5))
  const middle=new Path2D(),rails=new Path2D(),ties=[]
+ const junctions=new Map(),crossings=[]
  const p=[]
  let length=0
  for(const point of points){
@@ -95,6 +96,12 @@ function bedGeometry(ctx,points){
  }
  for(let i=1;i<p.length;i++)p[i-1].out=heading(p[i-1],p[i])
  p.at(-1).out=p.at(-2).out
+ for(const q of p){
+  const key=Math.round(q.x*10)+','+Math.round(q.y*10)
+  const previous=junctions.get(key)
+  if(previous&&Math.abs(q.out.x*previous.out.y-q.out.y*previous.out.x)>.6)crossings.push(q)
+  else junctions.set(key,q)
+ }
  for(const side of [-halfGauge,halfGauge]){
   for(let i=0;i<p.length;i++){
    const {x,y,out}=p[i],prev=p[Math.max(0,i-1)].out
@@ -107,9 +114,10 @@ function bedGeometry(ctx,points){
  for(let i=0,distance=2;distance<length;distance+=11){
   while(p[i+1].length<distance)i++
   const {x,y,out,length:start}=p[i]
-  ties.push({x:x+(distance-start)*out.x,y:y+(distance-start)*out.y,out})
+  const u=x+(distance-start)*out.x,v=y+(distance-start)*out.y
+  if(!crossings.some(q=>(q.x-u)**2+(q.y-v)**2<21**2))ties.push({x:u,y:v,out})
  }
- return {gravel,middle,rails,ties,first:p[0],last:p.at(-1)}
+ return {gravel,middle,rails,ties,crossings,first:p[0],last:p.at(-1)}
 }
 
 function railBuffer(g,p,direction){
@@ -157,6 +165,15 @@ export function drawTrackbed(ctx,railMap){
  stroke(bed.middle,41,'#74562cb0')
  stroke(bed.middle,37,bed.gravel)
  stroke(bed.middle,30,'#4e341c4a')
+ // A shared set of long sleepers supports both lines at a diamond crossing.
+ // Keep the steel profiles continuous over it, instead of stacking two beds.
+ for(const p of bed.crossings){
+  for(let i=-16;i<=16;i+=8){
+   ctx.fillStyle='#452e1e';ctx.fillRect(p.x-21,p.y+i-3.5,42,7)
+   ctx.fillStyle='#906542';ctx.fillRect(p.x-21,p.y+i-3.5,42,5)
+   ctx.fillStyle='#d5a467';ctx.fillRect(p.x-21,p.y+i-3.5,42,.8)
+  }
+ }
  const view=ctx.getTransform(),margin=32*Math.max(Math.abs(view.a),Math.abs(view.d))
  let index=0
  for(const {x,y,out} of bed.ties){
