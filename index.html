@@ -1,0 +1,69 @@
+<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Iron Isles — Build. Defend. Conquer.</title>
+<link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon.png"><meta name="theme-color" content="#10373c">
+<style>
+*{box-sizing:border-box;user-select:none;-webkit-touch-callout:none}
+body{margin:0;overflow:hidden;background:#044652;color:ivory;font:bold clamp(13px,1.8vmin,18px) system-ui;text-shadow:0 2px 2px #24170c}
+body>canvas,#intro{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+main{position:fixed;inset:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(15px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));pointer-events:none}
+button,section{pointer-events:auto;border:2px solid #deb66a;border-radius:13px;background:linear-gradient(#325863,#122b36);color:inherit;font:inherit;text-shadow:inherit;box-shadow:0 3px #312214,0 5px 9px #10222170,inset 0 2px #ffffff38;padding:10px 15px;min-height:44px;cursor:pointer}
+button:active{transform:translateY(2px)}
+nav,footer,aside{display:flex;align-items:center;gap:7px}
+aside{margin-left:auto}
+aside button{display:flex;align-items:center;gap:6px;padding:4px 11px 4px 5px;border-radius:24px;min-width:80px;background:#102732ed}
+svg{width:32px;height:32px;filter:drop-shadow(0 2px 1px #0008)}
+footer{position:absolute;bottom:0;width:100%}
+.gold{background:linear-gradient(#ffda65,#d77a16);color:#382114;text-shadow:0 1px #ffe4a3;border-color:#ffe8a1;font-weight:900}
+#crew{display:flex;align-items:center;padding:5px 10px;gap:4px}#build{margin-left:auto;font-size:1.24em;padding:12px 24px}
+section{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:max-content;max-width:100%;text-align:center;cursor:auto;background:linear-gradient(#254852f7,#102732fa);padding:10px}
+section button{margin:4px;padding:7px 10px}
+section img{width:clamp(54px,10vmin,95px);display:block;margin:auto}
+small{display:block;color:#ffdc91;margin:4px}
+#note{position:absolute;top:65px;left:50%;transform:translateX(-50%);background:#102732ec;padding:9px 16px;border-radius:20px;text-align:center;width:max-content;max-width:100%}
+#note:empty,[hidden]{display:none}
+#intro{background:linear-gradient(#02293d33,#02293de8),url(island.webp) center/cover;display:grid;place-content:center;text-align:center;transition:opacity .5s}
+strong{font:1000 12vmin Georgia;color:#ffdb78;text-shadow:0 3px #a96321,0 7px #30241f,0 12px 20px #000;letter-spacing:-.05em}
+#intro span{letter-spacing:.25em;margin:15px;text-transform:uppercase}
+@media(max-width:600px){aside button{min-width:0;padding:4px 7px;gap:2px}svg{width:23px}nav,aside{gap:4px}nav>button{padding:5px 8px}section button{font-size:12px;margin:2px;padding:5px}}
+section canvas{display:block;margin:auto;width:64px;height:60px}section button:disabled{filter:grayscale(.8);opacity:.73}section button small{max-width:145px}aside button[hidden]{display:none}section{max-height:75vh;overflow:auto}#crew{gap:3px}aside button{min-width:0} 
+@media(max-width:480px){nav{flex-wrap:wrap}aside{gap:2px}aside button{padding:3px}#crew{padding:4px}section canvas{width:45px;height:42px}}@media(max-width:420px){footer{gap:4px}footer button,#build{padding:9px}} 
+#grounds{position:fixed;inset:0;touch-action:none;background:linear-gradient(#00273565,transparent 23%,transparent 73%,#001f32a6)}
+#grounds header,#formation{position:absolute;left:max(10px,env(safe-area-inset-left));right:max(10px,env(safe-area-inset-right));display:flex;align-items:center;gap:6px}
+#grounds header{top:max(8px,env(safe-area-inset-top))}
+#campTitle{margin-right:auto;letter-spacing:.04em;text-shadow:0 2px 3px #201407;font-size:1.2em}
+#formation{bottom:max(8px,env(safe-area-inset-bottom));justify-content:center}
+#formation button{padding:5px 10px;min-width:16%;font-size:1em}
+#formation small{margin:1px}
+#formation button:disabled{opacity:1;color:ivory}
+#schedule{background:#102732de;padding:7px 10px;border-radius:10px;max-width:22%}
+#grounds button{padding:6px 11px}
+@media(max-width:550px){
+ #grounds header{flex-wrap:wrap}
+ #campTitle{width:100%;text-align:center}
+ #grounds header{justify-content:center}
+ #formation{display:grid;grid-template-columns:repeat(3,1fr);gap:3px}
+ #formation button{font-size:11px;padding:4px 1px}
+ #schedule{grid-column:1/4;max-width:100%;text-align:center}
+ footer button,#build{padding:5px 7px;font-size:12px}
+}
+#theatre{position:fixed;inset:0;touch-action:none;background:linear-gradient(#00172788,transparent 24%,transparent 73%,#001727a6)}
+#theatre header,#controls{position:absolute;left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));text-align:center;pointer-events:none}
+#theatre header{top:max(8px,env(safe-area-inset-top));display:flex;align-items:center;gap:14px}
+#headline{font-size:1.15em;color:#ffdd85}
+#controls{bottom:max(9px,env(safe-area-inset-bottom))}
+#commands{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+#orders{display:inline-block;background:#082732dc;padding:6px 12px;border-radius:12px;margin-bottom:6px}
+section{max-width:min(100%,850px)}
+@media(max-width:600px){#commands button{font-size:12px;padding:5px 8px}footer{gap:3px;flex-wrap:wrap}footer button,#build{padding:5px;font-size:12px}}
+</style>
+<canvas></canvas><main><nav><button id="hq">Dorp 1</button><button id="crew"></button><aside></aside></nav>
+<footer><button id="menu" aria-label="Instellingen">☰</button><button id="minus">−</button><button id="plus">+</button><button id="fit">Eiland</button><button id="camp">Kamp</button><button id="port">Haven</button><button id="build" class="gold">Bouwen</button></footer>
+<section hidden></section><div id="note"></div></main>
+<div id="grounds" hidden>
+<header><button id="return">‹ Dorp</button><b id="campTitle"></b><button id="era" class="gold"></button><button id="switch"></button></header>
+<div id="formation"><span id="schedule"></span><button id="unit0"></button><button id="unit1"></button><button id="unit2"></button></div>
+</div>
+<div id="theatre" hidden><header><button id="home">‹ Dorp</button><b id="headline"></b></header><div id="controls"><div id="orders"></div><div id="commands"></div></div></div>
+<div id="intro"><strong>IRON ISLES</strong><span>Build. Defend. Conquer.</span></div>
+<input hidden type=file accept=".json" id="file">
+<script type=module src="game.js"></script></html>

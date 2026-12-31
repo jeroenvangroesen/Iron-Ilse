@@ -1,0 +1,158 @@
+export const names=['Stadhuis','Zagerij','Steengroeve','Graanboerderij','IJzermijn','Kazerne','Legerkamp','Wachttoren','Kanon','Houtloods','Steendepot','Graanschuur','IJzerdepot','Academie']
+export const resources=['Hout','Steen','Graan','IJzer']
+export const cells=[]
+for(let i=-4;i<=4;i++)for(let j=-4;j<=4;j++){
+ const x=780+104*(i-j),y=460+62*(i+j)
+ if(((x-780)/465)**2+((y-460)/233)**2<=1)cells.push({x,y})
+}
+// Preserve the original 23 indices. Append new land in concentric groups.
+export const plotCount=level=>23+8*(level-1)
+export const islandScale=level=>Math.sqrt(plotCount(level)/23)
+const outer=[]
+for(let i=-8;i<=8;i++)for(let j=-8;j<=8;j++){
+ const dx=104*(i-j),dy=62*(i+j)
+ const distance=(dx/465)**2+(dy/233)**2
+ if(distance>1)outer.push({x:780+dx,y:460+dy,distance})
+}
+cells.push(...outer.sort((a,b)=>a.distance-b.distance).slice(0,plotCount(15)-23))
+export const plots=level=>cells.slice(0,plotCount(level))
+// Coastal sites are outside the building grid.
+export const harborAtScale=scale=>({x:780+446*scale,y:460+286*scale})
+export const harbor=level=>harborAtScale(islandScale(level))
+export function fresh(now){
+ return {version:3,land:1,walls:{},research:[0,0,0,0],medals:0,charted:1,won:[],reports:[],recruits:0,troops:[0,0,0],time:now,stock:[110,0,0,0],buildings:[0,1].map((type,i)=>({type,level:1,cell:cells.findIndex(c=>c.x===[780,572,988,780][i]&&c.y===[460,460,460,584][i])}))}
+}
+export const cap=(s,i)=>300*s.buildings[0].level+s.buildings.reduce((n,b)=>n+(b.type===9+i?300*b.level:0),0)
+export function expand(s){
+ s.land=s.buildings[0].level
+}
+export function pay(s,cost,test=false){
+ if(test)return true
+ if(cost.some((v,i)=>v>s.stock[i]))return false
+ cost.forEach((v,i)=>s.stock[i]-=v)
+ return true
+}
+export function workplace(s,i){
+ const sites=s.buildings.filter(b=>b.level&&(b.type===1||b.type===2))
+ return sites.find(b=>b.type===i+1&&!b.end)||sites.find(b=>!b.end)||sites[0]
+}
+export function output(s,b){
+ let total=30*b.level
+ if(b.type===1||b.type===2)for(const i of [0,1]){
+  if(!s.buildings.some(o=>o.end&&o.worker===i)&&workplace(s,i)===b)total+=6
+ }
+ return total*(1+(s.research?.[3]||0)*.1)
+}
+export const rates=s=>resources.map((_,i)=>s.buildings.reduce((n,b)=>n+(b.type===i+1?output(s,b):0),0)+(s.won?.length||0)*(s.buildings[0].level>i?2:0))
+export const free=s=>2-s.buildings.filter(b=>b.end).length
+// Each entry gives the town hall levels that grant another building slot.
+const slots=[[1],[1,3,7],[2,5,9],[3,4,8],[4,7],[3,6],[3,8],[2,4,6,9,12],[4,6,9,12],[2,7],[2,7],[3,8],[4,8],[4]]
+export const unlockLevel=slots.map(levels=>levels[0])
+export function capacity(s,type){
+ const levels=slots[type]
+ const used=s.buildings.filter(b=>b.type===type).length
+ const limit=levels.filter(h=>h<=s.buildings[0].level).length
+ return {used,limit,next:levels[used]}
+}
+export const unlocked=(s,type)=>unlockLevel[type]<=s.buildings[0].level||s.buildings.some(b=>b.type===type)
+export const duration=l=>[10,45,120,300,1200,3600,7200,14400,21600,28800,28800,28800,28800,28800,28800][l]*1000
+export const housing=s=>s.buildings.reduce((n,b)=>n+(b.type===5?b.level*4:b.type===6?b.level*3:0),0)
+export const units=[
+ {name:'Speerwerper',food:20,seconds:30},
+ {name:'Boogschutter',food:30,seconds:45},
+ {name:'Schilddrager',food:40,seconds:60}
+]
+export function graduate(s,b){
+ if(!b.training)return
+ s.troops[b.unit??0]++
+ s.recruits++
+ delete b.training
+ delete b.unit
+}
+export function train(s,b,test=false,unit=0){
+ if(!Number.isInteger(unit)||!units[unit])return 'Onbekende troep'
+ const {food,seconds}=units[unit]
+ if(b.type!==5||!b.level||b.end||b.training)return 'Kazerne bezet'
+ if(s.recruits+s.buildings.filter(o=>o.training).length>=housing(s))return 'Kazerne vol'
+ if(!test&&s.stock[2]<food)return 'Je hebt '+food+' graan nodig'
+ if(!test)s.stock[2]-=food
+ b.unit=unit
+ b.training=s.time+seconds*1000
+}
+export function price(type,l){
+ const units=[[30,14,9,6],[20,6,3,2],[24,5,3,2],[20,10,3,2],[24,10,8,2],[24,12,8,3],[22,9,6,1],[18,10,2,2],[24,12,6,6],[16,5,0,0],[16,5,0,0],[16,5,3,0],[16,6,3,2],[25,14,9,3]][type]
+ const available=type?Math.max(unlockLevel[type]-1,l):l
+ return units.map((v,i)=>i===0||i<available?v*(l+1)*Math.min(9,Math.max(1,l-2)):0)
+}
+export function requirement(s,b){
+ const h=s.buildings[0].level
+ if(!b.level){
+  const {used,limit,next}=capacity(s,b.type)
+  if(used>=limit)return next?(used?'Extra bij stadhuis ':'Vanaf stadhuis ')+next:'Maximum bereikt'
+ }
+ if(b.end)return 'In aanbouw'
+ if(b.training)return 'Rekruut in opleiding'
+ if(b.level>=15)return 'Hoogste niveau bereikt'
+ if(b.type){
+  if(!b.level&&s.buildings[0].end)return 'Wacht tot het stadhuis klaar is'
+  if(b.level>=h+1)return 'Verbeter eerst het stadhuis'
+ }else{
+  for(let i=1;i<names.length;i++)if(unlocked(s,i)&&!s.buildings.some(o=>o.type===i))return 'Bouw eerst de '+names[i].toLowerCase()
+  const pending=s.buildings.filter(o=>o.type&&(o.end||o.level<h+1))
+  if(pending.length)return 'Verbeter '+pending.length+' gebouw'+(pending.length===1?'':'en')+' tot niveau '+(h+1)
+ }
+}
+export function advance(s,now){
+ while(now>s.time){
+ const next=Math.min(now,...s.buildings.filter(b=>b.end).map(b=>b.end))
+ const r=rates(s)
+ s.stock=s.stock.map((v,i)=>Math.min(cap(s,i),v+r[i]*(next-s.time)/60000))
+ s.time=next
+ for(const b of s.buildings)if(b.training<=next)graduate(s,b)
+ for(const b of s.buildings)if(b.end<=next)completeBuild(s,b)
+ }
+}
+export function order(s,b,cell=b.cell,test=false){
+ if(!Number.isInteger(cell)||!cells[cell]||cell>=plotCount(s.land)||s.buildings.some(o=>o!==b&&o.cell===cell))return 'Kies een vrije plek'
+ if(b.end)return 'In aanbouw'
+ if(b.level&&cell!==b.cell){b.cell=cell;return}
+ const reason=requirement(s,b)
+ if(reason)return reason
+ if(!b.level){
+  const remaining=names.slice(1).filter((_,i)=>i+1!==b.type&&!s.buildings.some(o=>o.type===i+1)).length
+  if(plotCount(s.land)-s.buildings.length<=remaining)return 'Laat ruimte voor nieuwe werkplaatsen'
+ }
+ if(!free(s))return 'Beide bouwers zijn bezig'
+ const cost=test?[0,0,0,0]:price(b.type,b.level)
+ if(cost.some((v,i)=>v>s.stock[i]))return 'Onvoldoende voorraad'
+ s.stock=s.stock.map((v,i)=>v-cost[i])
+ b.cell=cell
+ b.worker=s.buildings.some(o=>o.end&&o.worker===0)?1:0
+ b.end=s.time+duration(b.level)
+ if(!b.level)s.buildings.push(b)
+}
+
+// A shared boundary has one stable key, also after the island grows.
+export function wallEdges(level){
+ const edges=new Map()
+ for(const {x,y} of plots(level)){
+  const corners=[[x,y-62],[x+104,y],[x,y+62],[x-104,y]]
+  corners.forEach((start,i)=>{
+   const end=corners[(i+1)%4]
+   const pair=start[0]<end[0]?[start,end]:[end,start]
+   edges.set(pair.join('/'),pair)
+  })
+ }
+ return edges
+}
+
+export function finishTestBuild(s,b){
+ if(!b.end||!s.buildings.includes(b))return
+ completeBuild(s,b)
+}
+function completeBuild(s,b){
+ b.level++
+ if(b.type===0)expand(s)
+ delete b.worker
+ delete b.end
+}
