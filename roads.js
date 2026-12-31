@@ -198,6 +198,13 @@ export function planRoads(s,rail=null){
     seen.add(n);stages.push([...trail,n])
    }
   }
+  // A loading apron can leave only the side corner free. Keep a second
+  // workspace around that corner instead of stacking both workers there.
+  if(stages.length===1&&(b.type===1||b.type===2)){
+   const corner=stages[0][0]
+   const side=corner.links.find(n=>n.y===y-1&&Math.abs(n.x-x)===3)
+   if(side)stages.push([corner,side])
+  }
   posts.set(b,[-3,2,-1].map(side=>{
    let best,score=Infinity
    for(const path of stages){
