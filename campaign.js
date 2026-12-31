@@ -23,11 +23,12 @@ export function fortify(s,key,kind,testing){
 }
 export function sampleVillage(level=6){
  const s=fresh(Date.now())
- s.buildings=[11,7,15,13,1,21,17,5,9,3,14,18,4,0].map((cell,type)=>({type,level,cell}))
- if(level>=11){
-  for(const [type,cell] of [[4,53],[1,32],[2,54]])s.buildings[type].cell=cell
-  s.buildings.push({type:14,cell:7,level,settled:s.time})
- }
+ // Keep a service lane between the town square and the rail yards. This
+ // layout applies to temporary demonstrations, never to saved villages.
+ const layout=level>=11?[11,32,54,3,53,19,15,4,28,18,22,47,27,0,7]:
+  [11,7,15,13,1,21,17,5,9,3,14,18,4,0]
+ s.buildings=layout.map((cell,type)=>({type,level,cell}))
+ if(level>=11){s.buildings[14].settled=s.time;s.rail={start:s.time,load:level}}
  s.land=level;s.troops=[5,5,4];s.recruits=14;s.stock.fill(900)
  for(const [key,pair] of wallEdges(level)){
   const [[x,y],[u,v]]=pair

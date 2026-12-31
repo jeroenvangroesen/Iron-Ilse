@@ -71,5 +71,5 @@ export function drawCamp(g,images,w,h,d,t,army,stone){
 
 export function villageSoldier(g,images,stone,unit,x,y,time){
  const frame=unit===2?Math.floor(time*6)%4:Math.floor(time*2)%4
- soldier(g,images[stone>=11?19:stone>=6?15:14],unit,frame,x,y,53,1)
+ soldier(g,images[stone>=11?19:stone>=6?15:14],unit,frame,x,y,39,1)
 }

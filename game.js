@@ -1,18 +1,22 @@
-import {planRail} from './railway.js'
+import {electricFacade,illuminateFacade} from './daylight.js'
+import {planRail,stationSites,rollingStock,railSlope} from './railway.js?v=071'
+import {drawTrackbed} from './trackbed.js'
+import {drawRailPier} from './pier.js'
+import {freightScene} from './freight.js'
 import {activeShip,railSites,railClock,freightCount,vessels,launchShip,buildTime,family,population,wallEdges,pay} from './rules.js'
-import {islands,factions,discoveries,researchPrice,learn,fortify,edgeCost,sampleVillage,reach,createBattle,stepBattle,bombard,settle} from './campaign.js'
-import {soldier,drawCamp,villageSoldier} from './camp.js?v=070'
-import {walkingRoute,walk,cartTrip} from './walking.js?v=070'
+import {islands,factions,discoveries,researchPrice,learn,fortify,edgeCost,sampleVillage,reach,createBattle,stepBattle,bombard,settle} from './campaign.js?v=071'
+import {soldier,drawCamp,villageSoldier} from './camp.js?v=071'
+import {walkingRoute,walk,cartTrip} from './walking.js?v=071'
 import {units,graduate,output,workplace,finishTestBuild,plots,plotCount,islandScale,harborAtScale,capacity,train,housing,fresh,unlocked,requirement,duration,cells,advance,rates,free,names,resources,cap,order,price} from './rules.js'
 import {save,load,parse} from './storage.js'
 const $=q=>document.querySelector(q), canvas=$('canvas'),ctx=canvas.getContext('2d'),panel=$('section')
-const release='0.7.0'
+const release='0.7.1'
 let sandbox=false,originalVillage,wallTool='wall',campaign=null,worldButtons=[],lastStep=0,weather=0,soundOn=false,ambient
 let tracking=false,followWood=false,railMap
 let testing=true
 try{weather=Number(localStorage.getItem('iron-weather'))||0;testing=localStorage.getItem('iron-mode-'+release)!=='normal'}catch{}
 let s=load(testing),selected,placing,mode='',timer
-const images=await Promise.all(['island','b0','b1','b2','b3','stages','barracks','early','late','stone','masonry','residents','helpers','camp','soldiers','elite','fort','sea','industry','fleet','lumber','depot','homes','cart','heraldry'].map(async name=>{
+const images=await Promise.all(['island','b0','b1','b2','b3','stages','barracks','early','late','stone','masonry','residents','helpers','camp','soldiers','elite','fort','sea','industry','fleet','lumber','depot','homes','cart','heraldry','rail-fleet'].map(async name=>{
  const img=new Image();img.src=name+'.webp'
  try{await img.decode()}catch(err){
   $('#intro').innerHTML='<span>Kon het eiland niet laden.</span><button>Opnieuw laden</button>'
@@ -29,6 +33,7 @@ function uniform(source,filter){
  g.filter=filter;g.drawImage(source,0,0)
  return sheet
 }
+images[27]=images[25]
 images[26]=images[24]
 images[25]=images[23]
 images[24]=images[22]
@@ -464,11 +469,16 @@ function resize(event){
   manualView=false
   cx=780;cy=460
   z=Math.max(w/1536,h/1024)
-  if(s.buildings.length<=3){
+  if(sandbox&&railSites(s)){
+   // The demonstration opens with the freight line above the controls.
+   cx=w<h?552:780;cy=w<h?535:473
+   z=w<h?Math.min(h/1040,w/810):Math.min((w-48)/1230,(h-126)/635)
+  }else if(s.buildings.length<=3){
    z=Math.min(z,w/700)
    cx=w<600?550:702;cy=478
   }else if(w<h){z=Math.min(z,w/800);cx=780;cy=460}
  }else if(fitted)z=0
+ if(tracking)z=freightZoom()
  bounds()
 }
 resize();addEventListener('resize',resize)
@@ -554,8 +564,8 @@ function trimmed(sheet,left,top,width,height){
 }
 function sprite(g,b,x,y,size,hall=s.buildings[0].level){
  if(hall>=16&&[0,4,5].includes(b.type)){
-  const [u,v,sw,sh]=[[505,595,504,426],[0,612,501,407],[1021,620,515,404]][b.type===0?0:b.type===4?1:2]
-  return g.drawImage(images[21],u,v,sw,sh,x-size/2,y-size*.63,size,size*.84)
+  const facade=electricFacade(images[21],b.type)
+  return g.drawImage(facade,x-size/2,y-size*.63,size,size*.84)
  }
  if(b.type===14)return cottage(g,b,x,y,size,hall)
  if(b.type>=6||hall>=11)return extraSprite(g,b.type,hall,x,y,size)
@@ -581,6 +591,27 @@ function sprite(g,b,x,y,size,hall=s.buildings[0].level){
  const projectedHeight=size*frame[3]/frame[2]
  g.drawImage(images[sheet],...frame,x-size/2,y+size*.22-projectedHeight,size,projectedHeight)
 }
+// Prefilter small buildings once per zoom band. In particular a full
+// resolution facade with hundreds of window frames shimmers at map scale.
+const villageSprites=new Map()
+function villageArt(b,x,y,size,level){
+ const pixels=size*z*d
+ if(pixels>290)return sprite(ctx,b,x,y,size,level)
+ const width=pixels<=95?96:pixels<=170?176:296
+ const key=[level,b.type,b.level,width].join('/')
+ let image=villageSprites.get(key)
+ if(!image){
+  image=document.createElement('canvas')
+  image.width=width+4;image.height=width*2
+  const g=image.getContext('2d')
+  g.imageSmoothingQuality='high'
+  sprite(g,b,image.width/2,width*1.6,width,level)
+  if(villageSprites.size>=96)villageSprites.delete(villageSprites.keys().next().value)
+  villageSprites.set(key,image)
+ }
+ const extent=size*image.width/width
+ ctx.drawImage(image,x-extent/2,y-1.6*size,extent,2*size)
+}
 // Foot lines and torso anchors keep each hand-painted pose grounded.
 const feet=[230,465,699,940,1178,1411,1647]
 const lefts=[0,244,465,711,948]
@@ -593,7 +624,7 @@ function person({x,y,face,job,time,walking,helper}){
  const top=row===0?0:feet[row-1]+(col===1?4:13)
  const anchor=[107,358,558,786][col]
  const factor=job===6?.235:.225
- ctx.save();ctx.translate(x,y);ctx.scale(face,1)
+ ctx.save();ctx.translate(x,y);ctx.scale(.74*face,.74)
  oval(2,0,18,5,'#35261366')
  if(job===0&&!walking){
   oval(25,1,13,4,"#35261366")
@@ -632,7 +663,9 @@ function residents(t){
  }
  for(const b of sites){
   const {x,y}=cells[b.cell]
-  list.push({x:x-63,y:y+23,face:1,job:b.type,time:t+b.cell})
+  const berth=railMap?.owner===s&&railMap.stations.find(stop=>Math.abs(stop.berth.x-x)<18&&Math.abs(stop.berth.y-y-62)<20)
+  const side=berth&&berth.mast.x<x?1:-1
+  list.push({x:x+side*63,y:y+23,face:-side,job:b.type,time:t+b.cell})
  }
  builders.forEach((worker,i)=>{
   const task=s.buildings.find(b=>b.end&&b.worker===i)
@@ -642,8 +675,9 @@ function residents(t){
   // prepare the foundation until the driver brings the freshly sawn boards.
   const house=task?.type===14,preparing=house&&Date.now()-task.shipment<14000
   const side=task?(house?1:-1):i===0?1:-1
-  const x=cells[target.cell].x+side*(house?54:task?32:i?15:65)
-  const y=cells[target.cell].y+(house?38:task?45:i?52:25)
+  const railCrew=!task&&railSites(s)?.includes(home)
+  const x=cells[target.cell].x+(railCrew?32:side*(house?54:task?32:i?15:65))
+  const y=cells[target.cell].y+(railCrew?43:house?38:task?45:i?52:25)
   worker.x??=x;worker.y??=y
   const walking=walk(worker,{x,y},s.buildings,dt)
   list.push({x:worker.x,y:worker.y,face:walking?worker.face||-side:-side,job:preparing?2:task?0:home.type,helper:!task&&home.type>0,time:t+i*1.6,walking})
@@ -736,7 +770,14 @@ function frame(t){
  if(campaign)return paintCampaign(t)
  if(mode==='camp')return drawCamp(ctx,images,w,h,d,t,drill?demoTroops:s.troops,drill?stoneDrill:s.buildings[0].level)
  const trainState=!demo&&s.rail&&railSites(s)?trainPosition():null
- if(tracking&&trainState){cx=trainState.p.x+15;cy=trainState.p.y-30}
+ if(tracking&&trainState){
+  const {car,engine}=trainState.stock
+  const remaining=railMap.marks[3]-trainState.d
+  const dockPan=clamp(1-remaining/230,0,1)
+  const nearDock=dockPan*dockPan*(3-2*dockPan)
+  cx=car.x*.65+engine.x*.35+56*nearDock
+  cy=car.y*.65+engine.y*.35-36+56*nearDock
+ }
  bounds()
  ctx.setTransform(d*z,0,0,d*z,d*(w/2-cx*z),d*(h/2-cy*z))
  const land=mapLevel(),level=demo?demo[0].level:s.buildings[0].level,scale=terrainScale(land,t)
@@ -761,6 +802,7 @@ function frame(t){
  for(const [x,y] of [[275,627],[1170,216],[449,796],[1252,652]])palm(x,y,t)
  for(let i=0;i<30;i++)oval(440+i%9*3,207+(i*17+t*96)%57,1.3,5,'#ddffff77')
  ctx.restore()
+ if(trainState)drawRailPier(ctx,railMap)
  if(!demo)drawCoast(scale,t)
  if(!demo)for(const b of s.buildings)terrainPad(b)
  if(placing||overview){
@@ -777,7 +819,7 @@ function frame(t){
  })
  journeyText=''
  const transport=demo?[]:woodRoute(t)
- if(trainState)tracks()
+ if(trainState)drawTrackbed(ctx,railMap)
  if(!demo)drawEdges(mode==='edges')
  if(selected&&reach(selected)){
   ctx.save()
@@ -790,7 +832,7 @@ function frame(t){
   ctx.restore()
  }
  hits=(demo||s.buildings).map(b=>({...cells[b.cell],b,size:b.type?154:190})).sort((a,b)=>a.y-b.y)
- if(trainState)transport.push(...trainParts(trainState,t))
+ if(trainState)transport.push(...freightScene(ctx,images[27],railMap,trainState,level,t))
  const scene=demo?hits:[...hits,...transport,...residents(t)].sort((a,b)=>a.y-b.y)
  for(const item of scene){
  if(item.draw){item.draw();continue}
@@ -800,18 +842,20 @@ function frame(t){
  oval(x+2,y+size*.095,size*.41,size*.135,'#28190977')
  if(selected===b)plotHighlight(x,y,true,false,false)
  ctx.globalAlpha=b.level?1:.6
- sprite(ctx,b,x,y,size,demo?.[0].level)
+ if(b.type===14&&b.end)sprite(ctx,b,x,y,size,level)
+ else villageArt(b,x,y,size,level)
  if(!demo)animateSite(b,x,y,t)
  ctx.globalAlpha=1
  }
  hits.reverse()
- if(!demo)ambience(t)
+ if(!demo)ambience(t,trainState)
  for(const item of hits)if(item.b.end||item.b.training)siteClock(item)
  if(tracking&&trainState)journeyText=railCaption(trainState)
  if(journeyText!==journeyLabel.textContent){
   journeyLabel.textContent=journeyText
   journey.hidden=!journeyText
  }
+ if(journey.classList.contains('freight')!==tracking)journey.classList.toggle('freight',tracking)
  const automatic=!tracking&&!followWood
  if(journeyStop.hidden!==automatic)journeyStop.hidden=automatic
 
@@ -926,9 +970,9 @@ function animateSite(b,x,y,t){
  if(b.type===6){
   const sheet=images[hall>=11?19:hall>=6?15:14]
   soldier(ctx,sheet,3,1,x+51,y+26,37)
-  if(s.troops[1])soldier(ctx,sheet,1,Math.floor(t*2)%4,x-59,y+28,44)
-  if(s.troops[0])soldier(ctx,sheet,0,Math.floor(t*2)%4,x-36,y+54,43)
-  for(let i=0;i<Math.min(3,s.troops[2]);i++)soldier(ctx,sheet,2,Math.floor(t*7)%4,x+38*i-29+Math.sin(t)*22,y+76,44,Math.cos(t)>0?1:-1)
+  if(s.troops[1])soldier(ctx,sheet,1,Math.floor(t*2)%4,x-59,y+28,34)
+  if(s.troops[0])soldier(ctx,sheet,0,Math.floor(t*2)%4,x-36,y+54,33)
+  for(let i=0;i<Math.min(3,s.troops[2]);i++)soldier(ctx,sheet,2,Math.floor(t*7)%4,x+38*i-29+Math.sin(t)*22,y+76,34,Math.cos(t)>0?1:-1)
  }
  if(b.type>=9&&b.type<=12){
   const i=b.type-9
@@ -1066,7 +1110,7 @@ function drawEdges(edit){
  }
  ctx.restore()
 }
-function ambience(t){
+function ambience(t,trainState){
  const night=weather===2?1:weather===0?Math.max(0,-Math.cos(t*.032)):0
  ctx.save();ctx.setTransform(d,0,0,d,0,0)
  if(night){
@@ -1081,6 +1125,7 @@ function ambience(t){
    const phase=t*3.1+b.cell
    const brightness=.82+.08*Math.sin(phase)+.06*Math.sin(3.9*phase)
    ctx.globalAlpha=night*brightness
+   if(s.buildings[0].level>=16)illuminateFacade(ctx,b.type,px,py,(b.type?154:190)*z)
    const x=px+(b.cell%2?1:-1)*56*z,y=py+16*z
    const pool=ctx.createRadialGradient(x,y,0,x,y,38*z)
    pool.addColorStop(0,'#ffb33773');pool.addColorStop(1,'#ff8e0000')
@@ -1091,6 +1136,17 @@ function ambience(t){
    light.addColorStop(0,'#ffef88');light.addColorStop(.23,'#ffab3690');light.addColorStop(1,'#ff700000')
    ctx.fillStyle=light;ctx.fillRect(x-24*z,y-42*z,48*z,48*z)
    ctx.fillStyle='#fff5b4';ctx.fillRect(x-2.8*z,y-21*z,5.6*z,7*z)
+  }
+  if(trainState){
+   ctx.globalAlpha=night
+   const e=trainState.stock.engine
+   for(const p of [...railMap.stations.map(({mast})=>({x:mast.x,y:mast.y-71})),
+    {x:e.x+e.ux*49,y:e.y+e.uy*49*railSlope-16}]){
+    const x=w/2+(p.x-cx)*z,y=h/2+(p.y-cy)*z
+    const light=ctx.createRadialGradient(x,y,0,x,y,15*z)
+    light.addColorStop(0,'#fffada');light.addColorStop(.16,'#ffe59c');light.addColorStop(1,'#ffb31000')
+    ctx.fillStyle=light;ctx.fillRect(x-16*z,y-16*z,32*z,32*z)
+   }
   }
   ctx.globalAlpha=1
  }
@@ -1707,7 +1763,11 @@ function roads(){
  const obstacles=s.buildings.map(o=>cells[o.cell])
  const front=b=>({x:cells[b.cell].x,y:cells[b.cell].y+60})
  const forest={x:780-480*islandScale(s.land),y:486}
- const mill=front(saw),door=front(site)
+ // In a rail yard the timber bay is on the west side of the mill. Carts
+ // and porters can unload without using the track as their workshop.
+ const railMill=railSites(s)?.[1]===saw
+ const mill=railMill?walkingRoute({x:cells[saw.cell].x-130,y:cells[saw.cell].y+5},front(saw),obstacles)[0]:front(saw)
+ const door=front(site)
  const path=(a,b)=>walkingRoute(a,b,obstacles)
  // Reserve space in front of the mill for the saw bench and the cart.
  // The wheel and pusher share one sprite, centred at each loading bay.
@@ -1718,7 +1778,24 @@ function roads(){
  ].map(p=>walkingRoute(p,mill,obstacles)[0])
  const paths=[path(yard,bench),path(bench,drop)]
  paths.push([...paths[1]].reverse(),[...paths[0]].reverse())
- return roadCache={owner:s,key,forest,mill,door,site,paths,lanes:s.buildings.filter(o=>o.type===14&&o.level).map(b=>({b,path:path(front(b),mill)}))}
+ const streets=[]
+ if(railMill){
+  // Connect neighbouring doorsteps on the same row. Only use a lane
+  // with an unobstructed line of sight across the entire segment.
+  const yards=railSites(s)
+  const rows=s.buildings.filter(b=>!yards.includes(b)).map(front).sort((a,b)=>a.y-b.y||a.x-b.x)
+  for(let i=1;i<rows.length;i++){
+   const a=rows[i-1],b=rows[i]
+   if(a.y!==b.y||b.x-a.x>416)continue
+   if(!obstacles.some(p=>p.x>a.x&&p.x<b.x&&Math.abs(p.y-a.y)<57))streets.push([a,b])
+  }
+  for(const a of rows){
+   const b={x:a.x,y:a.y+186}
+   if(!streets.some(([u,v])=>u.y===b.y&&u.x<b.x&&v.x>b.x))continue
+   if(!obstacles.some(p=>p.y>a.y&&p.y<b.y&&Math.abs(p.x-a.x)<99))streets.push([a,b])
+  }
+ }
+ return roadCache={owner:s,key,forest,mill,door,site,paths,streets,railMill,lanes:s.buildings.filter(o=>o.type===14&&o.level).map(b=>({b,path:path(front(b),mill)}))}
 }
 function along(points,f){
  const lengths=points.slice(1).map((b,i)=>Math.hypot(b.x-points[i].x,b.y-points[i].y))
@@ -1783,10 +1860,10 @@ function roadLine(points){
   const {paths,forest,mill,door}=roadCache
   if(points===paths[0]){
    path.unshift({x:forest.x+5,y:forest.y})
-   path.push({x:mill.x-9,y:mill.y-38})
+   path.push(roadCache.railMill?{x:mill.x+45,y:mill.y+10}:{x:mill.x-9,y:mill.y-38})
   }else if(points===paths[1]){
    path.push({x:door.x-9,y:door.y-38})
-  }else{
+  }else if(!roadCache.streets.includes(points)||points[0].y===points[1].y){
    const first=points[0],last=points.at(-1)
    path.unshift({x:first.x,y:first.y-38})
    path.push({x:last.x,y:last.y-38})
@@ -1809,17 +1886,17 @@ function wagon(p,t,load,moving){
  // All nine poses have the same axle and handle anchors within their cell.
  const column=moving?[0,1,2,1][Math.floor(t*8)%4]:1
  const u=column*512,v=[0,342,685][load]
- ctx.save();ctx.translate(p.x,p.y);ctx.scale(p.face,1)
+ ctx.save();ctx.translate(p.x,p.y);ctx.scale(.74*p.face,.74)
  oval(0,0,40,5,'#35261366')
  ctx.drawImage(images[25],u,v,512,338,-44,-56,88,58)
  ctx.restore()
 }
 function woodRoute(t){
- const {forest,mill,door,site,paths,lanes}=roads()
+ const {forest,mill,door,site,paths,lanes,streets}=roads()
  const now=Date.now(),elapsed=(now-(site.shipment??0))/1000
  const {elapsed:a,leg,progress:f,cargo:load}=cartTrip(s,site.shipment,now,!!$('#intro'))
  const items=[]
- for(const path of [paths[0],paths[1],...lanes.filter(l=>l.b!==site).map(l=>l.path)])roadLine(path)
+ for(const path of [...streets,paths[0],paths[1],...lanes.filter(l=>l.b!==site).map(l=>l.path)])roadLine(path)
  for(const lane of lanes){
   const cycle=Math.max(0,now-lane.b.settled)%20000/20000
   const returning=cycle>=.5
@@ -1835,7 +1912,7 @@ function woodRoute(t){
   items.push({x:home.x+54,y:home.y+20,job:1,face:-1,time:t+lane.b.cell})
  }
  const p=along(paths[leg],f)
- const cartX=p.x+20*p.face
+ const cartX=p.x+15*p.face
  items.push({...p,draw:()=>wagon(p,t,load,f>0&&f<1)})
  items.push({...forest,draw:()=>{
   ctx.save();ctx.translate(forest.x,forest.y)
@@ -1852,14 +1929,14 @@ function woodRoute(t){
  // Visible handoffs. Neither the empty cart nor the inbound trip carries boards.
  if(a>=3&&a<3.6)items.push({y:p.y+1,draw:()=>{
   const u=(a-3)/.6
-  timber(6,cartX-14*p.face*(1-u),p.y-22*u-8*Math.sin(Math.PI*u),33)
+  timber(6,cartX-14*p.face*(1-u),p.y-17*u-8*Math.sin(Math.PI*u),25)
  }})
  if(a>=7&&a<10)items.push({y:p.y+1,draw:()=>{
   const tableX=mill.x+22,tableY=mill.y+23
   timber(8,tableX,tableY,58)
   const u=clamp((a-7)/.55,0,1)-clamp((a-9.45)/.55,0,1)
   const x=cartX+(tableX-cartX)*u
-  timber(a>=9.3?7:6,x+(a-8.5)*7*u,p.y-20-10*u-9*Math.sin(Math.PI*u),31)
+  timber(a>=9.3?7:6,x+(a-8.5)*7*u,p.y-16-14*u-9*Math.sin(Math.PI*u),25+6*u)
   if(a>7.55&&a<9.3)for(let k=0;k<8;k++){
    const r=(t*2.7+k/8)%1
    oval(tableX-18*r,tableY-35-r*(1-r)*(65+k*4),1.2,1,'#ffd174')
@@ -1867,7 +1944,7 @@ function woodRoute(t){
  }})
  if(a>=14&&a<18)items.push({y:p.y+1,draw:()=>{
   const u=clamp((a-14)/.65,0,1)
-  timber(7,cartX+(door.x+22-cartX)*u,p.y-20+(door.y+14-p.y)*u-16*Math.sin(Math.PI*u),34)
+  timber(7,cartX+(door.x+22-cartX)*u,p.y-16+(door.y+10-p.y)*u-16*Math.sin(Math.PI*u),25+9*u)
  }})
  if(followWood||site.shipment!=null&&elapsed<20){
   journeyText=a<3?'1 · Boom vellen':a<3.6?'1 · Stammen laden':a<7?'2 · Stammen vervoeren':a<10?'3 · Planken zagen':a<14?'4 · Planken leveren':site.end?'5 · Timmeren':'5 · Voorraad aanvullen'
@@ -1942,9 +2019,10 @@ function terrainPad(b){
  ctx.drawImage(groundTiles[stage],-size*.7,-size*.36,size*1.4,size*.79)
  ctx.restore()
 }
+function freightZoom(){return Math.max(.45,Math.min(2.15,(w-54)/312,(h-132)/202))}
 function trackTrain(){
  beforeFollowing=[cx,cy,z,manualView]
- close();note("");tracking=true;followWood=false;z=Math.min(1.85,w/340,(h-100)/174)
+ close();note("");tracking=true;followWood=false;z=freightZoom()
 }
 function trainPosition(){
  const sites=railSites(s)
@@ -1952,6 +2030,7 @@ function trainPosition(){
  if(key!==railMap?.key||railMap.owner!==s){
   const previous=railMap?.owner===s?railMap.last:null
   railMap={key,owner:s,...planRail(s),previous}
+  railMap.stations=stationSites(railMap)
  }
  const a=railClock(s,Date.now()),{marks,at}=railMap
  const stop=a<8?0:a<13?-1:a<15?1:a<20?-1:a<22?2:a<29?-1:a<33?3:-1
@@ -1973,85 +2052,8 @@ function trainPosition(){
   }
   d=old.join+(end-old.join)*(progress-old.progress)/Math.max(1e-8,1-old.progress)
  }else railMap.previous=null
- return railMap.last={a,stop,leg,d,p:at(d),load:freightCount(a)}
+ return railMap.last={a,stop,leg,d,p:at(d),stock:rollingStock(railMap,d),load:freightCount(a)}
 
-}
-function tracks(){
- ctx.save();ctx.lineJoin='round';ctx.lineCap='round'
- const {points}=railMap
- const quay=railMap.stops[3]
- ctx.save();ctx.translate(quay.x-22,quay.y-6);ctx.rotate(Math.atan2(railMap.dock.y-quay.y,railMap.dock.x-quay.x))
- for(let i=0;i<railMap.dock.x-quay.x+24;i+=8){
-  ctx.fillStyle=i%16?'#8f592d':'#ac7541'
-  ctx.fillRect(i,0,8,27)
-  ctx.fillStyle='#604020';ctx.fillRect(i,24,8,4)
-  if(i%48===0)oval(i,24,4,4,'#e1b06d')
- }
- ctx.restore()
- ctx.beginPath();for(const p of points)ctx.lineTo(p.x,p.y)
- for(const [w,color] of [[21,'#47381988'],[17,'#786348'],[13,'#392c21'],[10,'#ded2af'],[7,'#594e41']]){
-  ctx.lineWidth=w;ctx.strokeStyle=color;ctx.stroke()
- }
- ctx.setLineDash([2,8]);ctx.strokeStyle='#251810bb';ctx.stroke()
- ctx.restore()
-}
-function ironBundle(x,y){
- ctx.drawImage(images[23],690,185,550,402,x-10,y-14,21,15)
-}
-function lift(stop,a){
- const {x,y}=railMap.stops[stop],loading=stop===0
- const f=loading?a%2/2:(a-[0,13,20,29][stop])%2/2
- const u=loading?f:1-f
- const index=loading?freightCount(a):freightCount(a)-1
- const offset=clamp((u-.22)/.56,0,1)
- const hookX=x-62+(62+(index%3-1)*19)*offset
- const height=index===3?24:12
- const hookY=y-10-(height-10)*offset-45*Math.min(1,u*5,(1-u)*5)
- ctx.save()
- ctx.drawImage(images[23],0,0,770,185,x-112,y-100,142,30)
- ctx.drawImage(images[23],0,185,580,467,x-112,y-70,107,76)
- const piles=loading?3-Math.floor(a/2):stop===3&&a>=31?1:0
- for(let i=0;i<piles;i++)ironBundle(x-78+i*12,y-11)
- ctx.fillStyle='#222729';ctx.fillRect(hookX-1,y-82,2,hookY-y+70)
- oval(hookX,y-82,6,6,'#412f1b');oval(hookX,y-82,4,4,'#edb554')
- ironBundle(hookX,hookY)
- ctx.restore()
-}
-function trainParts({p,d:distance,load,stop,a},t){
- const {at}=railMap
- // Each vehicle has its own pair of bogies. Project its length onto the
- // track tangent while keeping the boiler and chimney upright.
- function vehicle(offset,half,paint){
-  const pos=at(distance+offset),rear=at(distance+offset-half),front=at(distance+offset+half)
-  const dx=(front.x-rear.x)/(2*half),dy=(front.y-rear.y)/(2*half)
-  return {...pos,draw(){
-   ctx.save();ctx.translate(pos.x,pos.y)
-   ctx.transform((dx<0?-1:1)*Math.max(.34,Math.abs(dx)),dy,0,1,0,0)
-   paint()
-   ctx.restore()
-  }}
- }
- const wagon=vehicle(0,30,()=>{
-  oval(0,0,34,4,'#30190877')
-  ctx.drawImage(images[21],0,160,410,96,-33,-14,66,15)
-  for(let i=0;i<load-(stop>0?1:0);i++)ironBundle((i%3-1)*19,-12-(i===3?12:0))
- })
- const tender=vehicle(48,15,()=>{
-  oval(0,0,16,4,'#26190788')
-  ctx.drawImage(images[21],415,0,300,262,-16,-26,32,27)
- })
- const engine=vehicle(104,38,()=>{
-  oval(0,0,41,5,'#26190788')
-  ctx.drawImage(images[21],715,0,821,262,-42,-26,84,27)
-  for(let i=0;i<9;i++){
-   const f=(t*.7+i/9)%1
-   ctx.globalAlpha=(1-f)*.55
-   oval(25-36*f,-25-42*f,3+9*f,3+8*f,'#d7cdb8')
-  }
- })
- const parts=[wagon,tender,engine]
- if(stop>=0)parts.push({y:p.y+1,draw:()=>lift(stop,a)})
- return parts
 }
 function railCaption({leg,load,stop}){
  const destination=['Zagerij','Steengroeve','Haven','IJzermijn'][leg]
