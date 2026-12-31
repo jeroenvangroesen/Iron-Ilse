@@ -65,7 +65,7 @@ export function createBattle(s,id,side,counts){
   const row=unit===2?0:unit===0?1:2
   army.push({unit,x:780+entry[0]*fieldScale+(n%5-2)*38,y:460+entry[1]*fieldScale+row*24+Math.floor(n/5)*17,hp,max:hp,damage:[13,11,8][unit]*factor,range:[152,255,52][unit],speed:[90,82,106][unit],cd:n*.08})
  }
- return {id,defense,fieldScale,structures,army,barriers,effects:[],elapsed:0,focus:null,shells:2,side,entry}
+ return {id,defense,fieldScale,structures,army,barriers,effects:[],elapsed:0,focus:null,shells:2+(defense?0:s.flagship||0),side,entry}
 }
 function damage(b,target,amount,from){
  target.hp=Math.max(0,target.hp-amount)
@@ -146,7 +146,7 @@ export function settle(s,b){
    s.medals+=medals
    let loot=0
    s.stock=s.stock.map((v,i)=>{
-    const amount=i>=s.buildings[0].level?0:Math.min(cap(s,i)-v,(first?95:30)*(1+b.id))
+    const amount=i>=s.buildings[0].level?0:Math.min(cap(s,i)-v,Math.floor((first?95:30)*(1+b.id)*(s.flagship===0?1.25:1)))
     loot+=amount;return v+amount
    })
    result+=' · +'+medals+' medaille'+(medals>1?'s':'')+' · '+Math.floor(loot)+' buit'

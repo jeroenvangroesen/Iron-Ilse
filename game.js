@@ -1,16 +1,16 @@
-import {wallEdges,pay} from './rules.js'
+import {vessels,launchShip,buildTime,family,population,wallEdges,pay} from './rules.js'
 import {islands,factions,discoveries,researchPrice,learn,fortify,edgeCost,sampleVillage,reach,createBattle,stepBattle,bombard,settle} from './campaign.js'
 import {soldier,drawCamp,villageSoldier} from './camp.js'
-import {walk} from './walking.js'
+import {walkingRoute,walk} from './walking.js'
 import {units,graduate,output,workplace,finishTestBuild,plots,plotCount,islandScale,harborAtScale,capacity,train,housing,fresh,unlocked,requirement,duration,cells,advance,rates,free,names,resources,cap,order,price} from './rules.js'
 import {save,load,parse} from './storage.js'
 const $=q=>document.querySelector(q), canvas=$('canvas'),ctx=canvas.getContext('2d'),panel=$('section')
-const release='0.6.1'
+const release='0.6.4'
 let sandbox=false,originalVillage,wallTool='wall',campaign=null,worldButtons=[],lastStep=0,weather=0,soundOn=false,ambient
 let testing=true
 try{testing=localStorage.getItem('iron-mode-'+release)!=='normal'}catch{}
 let s=load(testing),selected,placing,mode='',timer
-const images=await Promise.all(['island','b0','b1','b2','b3','stages','barracks','early','late','stone','masonry','residents','helpers','camp','soldiers','elite','fort','sea','industry'].map(async name=>{
+const images=await Promise.all(['island','b0','b1','b2','b3','stages','barracks','early','late','stone','masonry','residents','helpers','camp','soldiers','elite','fort','sea','industry','fleet'].map(async name=>{
  const img=new Image();img.src=name+'.webp';await img.decode();return img
 }))
 function uniform(source,filter){
@@ -20,6 +20,7 @@ function uniform(source,filter){
  g.filter=filter;g.drawImage(source,0,0)
  return sheet
 }
+images[21]=images[19]
 images[19]=uniform(images[15],'grayscale(.72) contrast(1.24) brightness(1.15)')
 images[20]=uniform(images[14],'hue-rotate(135deg)')
 const paths=[
@@ -85,6 +86,7 @@ tick();setInterval(tick,500);setInterval(persist,5000)
 addEventListener('pagehide',persist)
 document.onvisibilitychange=()=>{tick();persist()}
 function show(m,title=''){
+ if(m)followWood=false
  if(m!=='preview'&&demo){demo=null;overview=false;[cx,cy,z]=savedView;bounds()}
  mode=m;placing=null;selected=null
  panel.hidden=!m;$('footer').hidden=!!m
@@ -100,12 +102,12 @@ const close=()=>show('')
 function preview(level){
  if(!demo)savedView=[cx,cy,z]
  show('preview','')
- const era=level<6?'Hout':level<11?'Steen':'Staal'
- demo=names.map((_,type)=>({type,level,cell:[11,3,14,13,1,21,17,5,9,2,4,0,18,22][type]}))
+ const era=level<6?'Hout':level<11?'Steen':level<16?'Staal':'Elektriciteit'
+ demo=names.map((_,type)=>({type,level,cell:[11,3,14,13,1,21,17,5,9,2,4,0,18,22,15][type]}))
  bounds()
  if(level>1)action('‹',()=>preview(level-1))
- action(era+' · '+level+' / 15',()=>preview(level%15+1),true)
- if(level<15)action('›',()=>preview(level+1))
+ action(era+' · '+level+' / 20',()=>preview(level%20+1),true)
+ if(level<20)action('›',()=>preview(level+1))
  action(overview?'Dorp':plotCount(level)+' vakken',()=>{overview=!overview;preview(level)})
  action('Eiland',()=>{z=0;bounds()})
  action('Terug',close)
@@ -120,7 +122,7 @@ function submit(b,cell){
 function place(b){
  show('place','');placing=b;note('Tik op een vrij bouwvak')
  action('Annuleren',close)
- if(!b.level)panel.insertAdjacentHTML('beforeend',' '+costs(b)+' · 10 s')
+ if(!b.level)panel.insertAdjacentHTML('beforeend',' '+costs(b)+' · '+clock(buildTime(b)))
 }
 function clock(ms){
  const sec=Math.ceil(ms/1000)
@@ -133,12 +135,12 @@ function select(b){
  if(!b.type){
   panel.insertAdjacentHTML('beforeend','<small>'+plotCount(s.land)+' bouwvakken</small>')
   const next=['','Steengroeve','Graanboerderij en kazerne','IJzermijn','Laatste houtfase','Steen'][b.level]
-  panel.insertAdjacentHTML('beforeend','<small>'+(b.level>=11?'Industrie':b.level>=6?'Steen · Staal vanaf 11':'Hout')+(next?' · Hierna '+next:'')+'</small>')
+  panel.insertAdjacentHTML('beforeend','<small>'+(b.level>=16?'Elektriciteit':b.level>=11?'Industrie':b.level>=6?'Steen · Staal vanaf 11':'Hout')+(next?' · Hierna '+next:'')+'</small>')
  }
  if(b.type===13&&b.level)action('Onderzoek',academy)
  if([5,6].includes(b.type)&&b.level)action('Legerkamp',()=>openCamp(false))
  if(reason)panel.insertAdjacentHTML('beforeend','<small>'+reason+'</small>')
- else action('Verbeter · '+clock(duration(b.level))+'<small style="color:#402610">'+costs(b)+'</small>',()=>submit(b),true)
+ else action('Verbeter · '+clock(buildTime(b))+'<small style="color:#402610">'+costs(b)+'</small>',()=>submit(b),true)
  if(testing&&(!reason||b.end))action(b.end?'Direct klaar':'Instant upgrade',()=>{
   const started=b.end
   tick()
@@ -172,8 +174,12 @@ $('#crew').onclick=()=>note(free(s)+' van 2 bouwers vrij')
 $('aside').onclick=()=>note(testing?'Teststand · onbeperkte grondstoffen':resources.filter((r,i)=>unlocked(s,i+1)).map((r,i)=>r+' +'+rates(s)[i]).join(' · ')+' per minuut · max '+cap(s))
 $('#menu').onclick=()=>{
  show('menu','Iron Isles · '+release+'<small>'+(testing?'Testdorp · onbeperkte grondstoffen':'Gewoon dorp')+'</small>')
+ action('Bewoners · '+population(s),peopleMenu)
+ if(s.buildings[0].level>=11)action('Bekijk trein',()=>{close();const scale=islandScale(s.land);cx=780+(220*scale-145)*Math.sin(performance.now()*.000158);cy=460+249*scale-32;z=Math.min(1.7,w/390);bounds()})
+ if(testing)action('Bouw een woning · 20 s',tryHouse,true)
  if(testing)action(sandbox?'Proefdorp verlaten':'Proefdorp',toggleSample,true)
  if(testing&&!sandbox)action('Industrieel proefdorp',()=>toggleSample(11))
+ if(testing&&!sandbox)action('Elektrisch proefdorp · 16',()=>toggleSample(16))
  action('Wereld & geluid',settingsMenu)
  action('Verslagen',reportsMenu)
  if(sandbox)return action('Sluit',close)
@@ -254,6 +260,7 @@ canvas.onpointercancel=()=>{pointers.clear();drag=start=null}
 canvas.onpointerup=e=>{
  pointers.delete(e.pointerId)
  if(!start&&!drag)return
+ if(followWood)followWood=false
  const p=world(e.x,e.y);start=drag=null
  if(mode==='edges')return editEdge(p)
  const dock=harborAtScale(coastScale)
@@ -298,6 +305,11 @@ function trimmed(sheet,left,top,width,height){
  return frames.get(key)
 }
 function sprite(g,b,x,y,size,hall=s.buildings[0].level){
+ if(hall>=16&&[0,4,5].includes(b.type)){
+  const [u,v,sw,sh]=[[505,595,504,426],[0,612,501,407],[1021,620,515,404]][b.type===0?0:b.type===4?1:2]
+  return g.drawImage(images[21],u,v,sw,sh,x-size/2,y-size*.63,size,size*.84)
+ }
+ if(b.type===14)return cottage(g,b,x,y,size,hall)
  if(b.type>=6||hall>=11)return extraSprite(g,b.type,hall,x,y,size)
  const l=Math.max(1,b.level)
  const stone=hall>=6
@@ -377,13 +389,18 @@ function residents(t){
  builders.forEach((worker,i)=>{
   const task=s.buildings.find(b=>b.end&&b.worker===i)
   const home=workplace(s,i)||s.buildings[0]
-  const target=task||home
-  const side=task?-1:i===0?1:-1
-  const x=cells[target.cell].x+side*(task?32:i?15:65)
-  const y=cells[target.cell].y+(task?45:i?52:25)
+  const waiting=task?.type===14&&Date.now()-task.shipment<10000
+  const target=waiting?home:task||home
+  const side=task&&!waiting?-1:i===0?1:-1
+  const x=cells[target.cell].x+side*(task&&!waiting?32:i?15:65)
+  const y=cells[target.cell].y+(task&&!waiting?45:i?52:25)
   worker.x??=x;worker.y??=y
   const walking=walk(worker,{x,y},s.buildings,dt)
-  list.push({x:worker.x,y:worker.y,face:walking?worker.face||-side:-side,job:task?0:home.type,helper:!task&&home.type>0,time:t+i*1.6,walking})
+  if(task?.type===14&&Date.now()-task.shipment>=10000&&Date.now()-task.shipment<14000){
+   const p=along(roads().paths[1],(Date.now()-task.shipment-10000)/4000)
+   Object.assign(worker,p,{key:null});list.push({...p,x:p.x-p.face*34,job:0,time:t,walking:true});return
+  }
+  list.push({x:worker.x,y:worker.y,face:walking?worker.face||-side:-side,job:task&&!waiting?0:home.type,helper:(!task||waiting)&&home.type>0,time:t+i*1.6,walking})
  })
  return list
 }
@@ -464,13 +481,15 @@ function frame(t){
  ctx.beginPath();for(const [x,y] of [[0,-59],[100,0],[0,59],[-100,0]])ctx.lineTo(c.x+x,c.y+y)
  ctx.closePath();ctx.fillStyle=(demo||s.buildings).some(b=>b.cell===i)?'#be362465':i>=plotCount(land-1)&&land>1?'#ffc448aa':'#085e5060';ctx.fill();ctx.strokeStyle='ivory';ctx.lineWidth=2;ctx.stroke()
  })
+ const transport=demo?[]:woodRoute(t)
  if(!demo)drawEdges(mode==='edges')
  if(selected&&reach(selected)){
   ctx.beginPath();const loc=cells[selected.cell];ctx.arc(loc.x,loc.y,reach(selected),0,Math.PI*2);ctx.fillStyle='#ffcb4426';ctx.fill();ctx.strokeStyle='#ffdc79';ctx.lineWidth=2;ctx.stroke()
  }
  hits=(demo||s.buildings).map(b=>({...cells[b.cell],b,size:b.type?154:190})).sort((a,b)=>a.y-b.y)
- const scene=demo?hits:[...hits,...residents(t)].sort((a,b)=>a.y-b.y)
+ const scene=demo?hits:[...hits,...transport,...residents(t)].sort((a,b)=>a.y-b.y)
  for(const item of scene){
+ if(item.draw){item.draw();continue}
  if(item.job===6){villageSoldier(ctx,images,level,item.unit,item.x,item.y,t);continue}
  if(!item.b){person(item);continue}
  const {x,y,size,b}=item
@@ -482,7 +501,7 @@ function frame(t){
  ctx.globalAlpha=1
  if(b.end){
  ctx.fillStyle='#422c20';ctx.fillRect(x-61,y-22,122,9)
- ctx.fillStyle='#ffd064';ctx.fillRect(x-60,y-21,120*Math.max(0,1-(b.end-s.time)/duration(b.level)),7)
+ ctx.fillStyle='#ffd064';ctx.fillRect(x-60,y-21,120*Math.max(0,1-(b.end-s.time)/buildTime(b)),7)
  }
  if(b.end||b.training){
  ctx.font='bold 22px system-ui';ctx.textAlign='center';ctx.lineWidth=5;ctx.strokeStyle='#243338';ctx.fillStyle='#ffe393'
@@ -500,7 +519,9 @@ setTimeout(()=>{$('#intro').style.opacity=0;setTimeout(()=>$('#intro').remove(),
 
 // Village extensions
 function details(b){
- if(!b.type)return 'Basisopslag · '+cap(s)
+ if(b.type===14&&b.end)return b.delivered?'Planken geleverd · timmerwerk':'De houtkar is onderweg'
+ if(b.type===14)return b.level?family(b,s.time)+' / '+(3+b.level)+' bewoners · +3 hout/min':'Houtlevering onderweg'
+ if(!b.type)return population(s)+' bewoners · Basisopslag · '+cap(s)
  if(b.type<=4)return Math.round(output(s,b)*10)/10+' '+resources[b.type-1].toLowerCase()+' per minuut'
  if(b.type<=6)return s.recruits+' / '+housing(s)+' soldaten'
  if(b.type<=8)return 'Bereik · '+reach(b)
@@ -509,7 +530,7 @@ function details(b){
 }
 function toggleSample(level){
  if(!sandbox){
-  persist();originalVillage=s;sandbox=true;s=sampleVillage(level===11?11:6)
+  persist();originalVillage=s;sandbox=true;s=sampleVillage(level===16?16:level===11?11:6)
  }else{
   s=originalVillage;sandbox=false
  }
@@ -562,7 +583,7 @@ function extraSprite(g,type,hall,x,y,size){
  }
 }
 function animateSite(b,x,y,t){
- if(b.end){
+ if(b.end&&b.type!==14){
   ctx.strokeStyle='#7d421d';ctx.lineWidth=5
   for(const sign of [-1,1]){
    ctx.beginPath();ctx.moveTo(x+sign*64,y+12);ctx.lineTo(x+sign*64,y-89);ctx.lineTo(x-sign*64,y-25);ctx.stroke()
@@ -594,7 +615,7 @@ function animateSite(b,x,y,t){
 function drawCoast(scale,t){
  const p=harborAtScale(scale),hall=s.buildings[0].level
  tile(ctx,17,hall<6?0:hall<11?1:2,0,p.x,p.y,174)
- tile(ctx,17,hall<11?0:2,1,p.x-132+Math.sin(t*.52)*26,p.y+96+Math.cos(t*2)*4,112)
+ sailingShip(p.x-132+Math.sin(t*.52)*26,p.y+96+Math.cos(t*2)*4,112)
 }
 function edgesMenu(){
  if(s.buildings[0].level<2)return note('Verdediging vanaf stadhuis 2')
@@ -706,6 +727,7 @@ const theatre=$('#theatre'),commands=$('#commands')
 let chosen=0,formation=[0,0,0],aiming=false,combatScale=1
 function portMenu(){
  show('port','Haven · '+s.won.length+' / 6 eilanden<small>Veroverd gebied levert extra grondstoffen</small>')
+ action('Scheepswerf',()=>yard(s.flagship??0),true)
  action('Wereldkaart',openWorld,true)
  action('Verdediging testen',()=>startBattle(-1,1))
  action('Verslagen',reportsMenu)
@@ -788,7 +810,7 @@ function startBattle(id,side){
  campaign={mode:'fight',battle:createBattle(s,id,side,formation),arrival:0}
  lastStep=performance.now()/1000
  aiming=false
- command('Artillerie · 2',()=>{
+ command('Artillerie · '+campaign.battle.shells,()=>{
   aiming=!aiming
   commands.firstChild.classList.toggle('gold',aiming)
  })
@@ -892,7 +914,7 @@ function battleView(b,t,arrival){
  }
  const [ex,ey]=b.entry
  const drift=Math.max(0,1-arrival)*240
- tile(ctx,17,b.defense?1:s.buildings[0].level>=11?2:0,1,780+ex*scale+Math.sign(ex)*drift,460+ey*scale+58+drift,132)
+ sailingShip(780+ex*scale+Math.sign(ex)*drift,460+ey*scale+58+drift,132,b.defense)
  if(arrival>=1)for(const a of b.army){
   if(!a.hp)continue
   if(a===b.focus)oval(a.x,a.y,35,13,'#ff8819')
@@ -916,9 +938,13 @@ function paintCampaign(t){
  ctx.setTransform(d,0,0,d,0,0)
  if(campaign.mode==='map')return seaMap(t)
  oceanBackdrop(t)
+ if(campaign.mode==='yard'){
+  const width=Math.min(w*.68,h*.62)
+  return drawVessel(campaign.i,w*.5,h*.47+4*Math.sin(t*1.6),width)
+ }
  if(campaign.mode==='manifest'){
   const size=Math.min(w*.5,h*.48)
-  tile(ctx,17,s.buildings[0].level>=11?2:0,1,w*.5,h*.54+Math.sin(t*2)*4,size)
+  sailingShip(w*.5,h*.54+Math.sin(t*2)*4,size)
   return
  }
  if(campaign.mode==='landing')return battleView(createBattle(s,chosen,1,formation),t,0)
@@ -942,25 +968,19 @@ function railway(t,scale){
   ctx.fillStyle='#293038';ctx.fillRect(-length,y,length*2,4)
   ctx.fillStyle='#b8bec0';ctx.fillRect(-length,y,length*2,1)
  }
- const phase=t*.29
- ctx.translate((length-60)*Math.sin(phase),0)
- ctx.scale(Math.cos(phase)>0?1:-1,1)
- ctx.fillStyle='#243338';ctx.fillRect(-25,-20,53,18);ctx.fillRect(15,-34,7,18)
- ctx.fillRect(12,-36,13,5);ctx.fillRect(-59,-16,30,14)
- ctx.fillStyle='#943e26';ctx.fillRect(-26,-31,22,25);ctx.fillRect(-60,-13,32,8)
- ctx.fillStyle='#edb24d';ctx.fillRect(-29,-33,28,4);ctx.fillRect(-21,-26,11,10)
- ctx.fillRect(-25,-9,55,3)
- for(const x of [-53,-36,-16,1,18]){
-  oval(x,-3,6,6,'#1b252a');oval(x,-3,4,4,'#a26539')
-  oval(x+2*Math.cos(t*10),-3+2*Math.sin(t*10),1.6,1.6,'ivory')
- }
- for(let n=0;n<6;n++){
-  const a=(t+n/6)%1
-  ctx.globalAlpha=.72*(1-a)
-  oval(18-58*a,-38-36*a,5+11*a,5+10*a,'#fff6dc')
+ const phase=t*.158
+ ctx.translate((length-145)*Math.sin(phase),0)
+ // The locomotive reverses along the same track.
+ oval(0,0,146,7,'#2d1f1980')
+ ctx.drawImage(images[21],0,0,1536,266,-145,-49,290,50)
+ for(let n=0;n<12;n++){
+  const a=(t*.7+n/12)%1
+  ctx.globalAlpha=.6*(1-a)
+  oval(108-110*a*Math.cos(phase),-48-52*a+5*Math.sin(6*a+t),5+17*a,5+14*a,'#dcd7ca')
  }
  ctx.restore()
 }
+
 function palm(x,y,t){
  ctx.save();ctx.translate(x,y)
  oval(0,0,24,7,'#162b1266')
@@ -976,4 +996,190 @@ function palm(x,y,t){
   ctx.restore()
  }
  ctx.restore()
+}
+
+// Wood transport follows the same obstacle map as the builders.
+let roadCache,followWood=false
+function peopleMenu(){
+ show('people',population(s)+' bewoners · '+s.buildings.filter(b=>b.type===14&&b.level).length+' woningen<small>2 bouwers · houthakker · voerman · zager</small><small>Per woning komt een gezin van twee. Elke minuut komt er één bewoner bij tot de woning vol is. Elk gezin levert 3 extra hout per minuut.</small>')
+ action('Volg de houtkar',()=>{close();followWood=true;frameRoute()})
+ action('Woning plaatsen',()=>{const b={type:14,level:0},reason=requirement(s,b);if(reason)return note(reason);place(b)},true)
+ action('Sluit',close)
+}
+function tryHouse(){
+ const b={type:14,level:0}
+ const cell=[17,16,13,15,...plots(s.land).keys()].find(i=>!s.buildings.some(o=>o.cell===i))
+ const error=order(s,b,cell,true)
+ if(error)return note(error)
+ close();tick();persist();followWood=true;frameRoute()
+}
+function frameRoute(){
+ const {forest,mill,door}=roads()
+ const left=Math.min(forest.x,mill.x,door.x)-90,right=Math.max(forest.x,mill.x,door.x)+90
+ const top=Math.min(forest.y,mill.y,door.y)-135,bottom=Math.max(forest.y,mill.y,door.y)+52
+ cx=(left+right)/2;cy=(top+bottom)/2
+ z=Math.min(1.45,w/(right-left),(h-126)/(bottom-top));bounds()
+}
+function roads(){
+ const saw=s.buildings.find(o=>o.type===1&&o.level)||s.buildings[0]
+ const site=s.buildings.find(o=>o.type===14&&o.end)||s.buildings.find(o=>o.end&&o!==saw)||s.buildings.find(o=>o.type===9&&o.level)||s.buildings[0]
+ const key=[s.land,site.cell,saw.cell,...s.buildings.map(o=>o.cell+":"+o.level)].join('/')
+ if(roadCache?.key===key)return roadCache
+ const obstacles=s.buildings.map(o=>cells[o.cell])
+ const front=b=>({x:cells[b.cell].x,y:cells[b.cell].y+60})
+ const forest={x:780-480*islandScale(s.land),y:486}
+ const mill=front(saw),door=front(site)
+ const path=(a,b)=>walkingRoute(a,b,obstacles)
+ return roadCache={key,forest,mill,door,site,paths:[path(forest,mill),path(mill,door),path(door,mill),path(mill,forest)],lanes:s.buildings.filter(o=>o.type===14&&o.level).map(b=>({b,path:path(front(b),mill)}))}
+}
+function along(points,f){
+ const lengths=points.slice(1).map((b,i)=>Math.hypot(b.x-points[i].x,b.y-points[i].y))
+ let dist=lengths.reduce((a,b)=>a+b,0)*f
+ for(let i=0;i<lengths.length;i++){
+  const a=points[i],b=points[i+1],n=lengths[i]
+  if(dist<=n||i===lengths.length-1)return {x:a.x+(b.x-a.x)*dist/(n||1),y:a.y+(b.y-a.y)*dist/(n||1),face:b.x>=a.x?1:-1}
+  dist-=n
+ }
+ return {...points[0],face:1}
+}
+function roadLine(points){
+ ctx.save();ctx.lineJoin='round';ctx.lineCap='round'
+ ctx.beginPath();for(const p of points)ctx.lineTo(p.x,p.y)
+ for(const [width,color] of [[18,'#72431e99'],[14,'#dcac62'],[8,'#c38c49'],[5,'#e1b671']]){
+  ctx.lineWidth=width;ctx.strokeStyle=color;ctx.stroke()
+ }
+ ctx.restore()
+}
+function cargo(planks){
+ for(let i=0;i<3;i++){
+  const y=-15-i*5
+  ctx.fillStyle=planks?'#ffcd76':'#8c431b';ctx.fillRect(-21,y,42,6)
+  ctx.fillStyle=planks?'#985321':'#ce7730';ctx.fillRect(-21,y,42,2)
+  if(!planks)oval(20,y+3,4,3,'#ffcb78')
+ }
+}
+function wagon(p,t,load,moving){
+ person({...p,job:0,walking:true,time:moving?t:0,x:p.x+p.face*33})
+ ctx.save();ctx.translate(p.x,p.y);ctx.scale(p.face,1)
+ oval(0,0,28,6,'#35261366')
+ ctx.fillStyle='#653515';ctx.fillRect(-24,-13,60,5)
+ if(load)cargo(load===2)
+ ctx.fillStyle='#b46928';ctx.fillRect(-24,-16,48,5)
+ for(const x of [-15,15]){
+  ctx.save();ctx.translate(x,-6);if(moving)ctx.rotate(t*9)
+  oval(0,0,8,8,'#432511');oval(0,0,6,6,'#cf9041')
+  ctx.fillStyle='#78441e';ctx.fillRect(-6,-1,12,2);ctx.fillRect(-1,-6,2,12)
+  oval(0,0,2,2,'#ffdc90');ctx.restore()
+ }
+ ctx.restore()
+}
+function woodRoute(t){
+ const {forest,mill,door,site,paths,lanes}=roads()
+ const now=Date.now(),elapsed=(now-(site.shipment??0))/1000
+ const a=site.shipment!=null?Math.max(0,elapsed)%20:now/1000%20
+ const items=[]
+ for(const path of [paths[0],paths[1],...lanes.filter(l=>l.b!==site).map(l=>l.path)])roadLine(path)
+ for(const lane of lanes){
+  const cycle=Math.max(0,now-lane.b.settled)%20000/20000
+  const returning=cycle>=.5
+  const worker=along(lane.path,returning?2-2*cycle:2*cycle)
+  const face=returning?-worker.face:worker.face
+  items.push({...worker,draw:()=>{
+   person({...worker,face,walking:true,job:0,time:t})
+   if(returning){
+    ctx.save();ctx.translate(worker.x,worker.y-14);ctx.scale(.72,.72);cargo(true);ctx.restore()
+   }
+  }})
+  const home=cells[lane.b.cell]
+  items.push({x:home.x+54,y:home.y+20,job:1,face:-1,time:t+lane.b.cell})
+ }
+ const leg=a<7?0:a<14?1:a<17?2:3
+ const f=clamp((a-[3,10,14,17][leg])/[4,4,3,3][leg],0,1)
+ const p=along(paths[leg],f)
+ items.push({...p,draw:()=>wagon(p,t,a>=3&&a<7?1:a>=10&&a<14?2:0,f>0)})
+ items.push({...forest,draw:()=>{
+  ctx.save();ctx.translate(forest.x,forest.y)
+  oval(0,0,21,6,'#43261255')
+  ctx.fillStyle='#83421c';ctx.fillRect(-9,-12,18,13);oval(0,-12,9,4,'#ffcc7b')
+  if(a<3||a>15){
+   ctx.rotate(-clamp((a-2.2)/.8,0,1)*1.48)
+   if(a>15)ctx.scale((a-15)/5,(a-15)/5)
+   ctx.fillRect(-6,-71,12,61);ctx.fillStyle='#cd8334';ctx.fillRect(-4,-67,3,54)
+   for(let i=0;i<10;i++)oval(Math.sin(i*4)*20,-70-i*3,21,18,['#24542a','#40812d','#80ae2b','#a1c937'][i%4])
+  }
+  ctx.restore()
+ }})
+ items.push({x:forest.x-28,y:forest.y+4,face:1,job:1,helper:true,time:a<3?t:0})
+ if(a>=7&&a<10)items.push({...mill,draw:()=>{
+  ctx.save();ctx.translate(mill.x,mill.y);cargo(a>8.8)
+  ctx.translate(Math.sin(t*7)*12,-22);ctx.rotate(t*9)
+  oval(0,0,12,12,'#b5c5ce')
+  ctx.fillStyle='#47535a';for(let i=0;i<10;i++){ctx.rotate(Math.PI/5);ctx.fillRect(-1,7,3,7)}
+  oval(0,0,4,4,'#56402b');ctx.restore()
+ }})
+ if(a>=14&&a<18)items.push({...door,draw:()=>{ctx.save();ctx.translate(door.x+22,door.y);cargo(true);ctx.restore()}})
+ if(followWood||site.shipment!=null&&elapsed<20){
+  const title=a<3?'1 · Boom vellen':a<7?'2 · Stammen vervoeren':a<10?'3 · Planken zagen':a<14?'4 · Planken leveren':site.end?'5 · Timmeren':'5 · Voorraad aanvullen'
+  items.push({y:Infinity,draw:()=>{
+   ctx.save();ctx.translate(cx,cy+(76-h/2)/z);ctx.scale(1/z,1/z);label(title,0,0,true);ctx.restore()
+  }})
+ }
+ return items
+}
+function cottage(g,b,x,y,size,hall){
+ g.save();g.translate(x,y);g.scale(size/154,size/154)
+ const progress=b.level?1:!b.end?1:clamp(1-(b.end-Date.now())/6000,0,1)
+ function shape(color,...pts){
+  g.beginPath();for(let i=0;i<pts.length;i+=2)g.lineTo(pts[i],pts[i+1])
+  g.closePath();g.fillStyle=color;g.fill();g.strokeStyle='#55351c';g.lineWidth=2;g.stroke()
+ }
+ shape('#965122',-64,0,0,-29,64,0,0,29)
+ g.fillStyle='#653a21'
+ for(const [u,v] of [[-54,0],[4,23],[52,0]])g.fillRect(u,v-44,5,45)
+ if(progress>.2){
+  shape(hall>=6?'#ebe0c2':'#ebb765',-53,-44,7,-23,7,23,-53,0)
+  shape(hall>=6?'#aa9884':'#ad682e',7,-23,54,-44,54,0,7,23)
+  for(let i=0;i<5;i++){
+   g.fillStyle='#78411f';g.fillRect(-53+14*i,-44+i*5,3,44)
+  }
+  g.fillStyle='#47271d';g.fillRect(-41,-24,18,29)
+  g.fillRect(18,-16,22,18);g.fillStyle='#ffc947';g.fillRect(20,-14,7,14);g.fillRect(30,-14,8,14)
+ }
+ if(progress>.65){
+  const color=hall>=11?'#30728a':hall>=6?'#466588':'#b55726'
+  shape('#f6c074',-58,-41,-34,-76,8,-20)
+  shape(color,-34,-76,20,-96,63,-45,8,-20)
+  shape('#713b1e',-34,-76,8,-20,8,-13,-34,-68,-60,-34,-60,-41)
+  for(let i=1;i<=5;i++){
+   g.strokeStyle='#ffd99488';g.beginPath();g.moveTo(-34+7*i,-76+9*i);g.lineTo(20+7*i,-96+9*i);g.stroke()
+  }
+  g.fillStyle='#64351f';g.fillRect(24,-99,12,23);g.fillStyle='#b87342';g.fillRect(21,-102,18,6)
+ }
+ g.restore()
+}
+
+function drawVessel(i,x,y,width){
+ const [u,v,sw,sh]=[[0,268,489,339],[498,265,515,326],[1021,274,515,347]][i]
+ const height=width*sh/sw
+ oval(x,y+height*.31,width*.44,height*.09,'#00213366')
+ ctx.drawImage(images[21],u,v,sw,sh,x-width/2,y-height/2,width,height)
+}
+function sailingShip(x,y,size,enemy=false){
+ if(!enemy&&s.flagship!=null)return drawVessel(s.flagship,x,y-size*.12,size)
+ tile(ctx,17,enemy?1:s.buildings[0].level>=11?2:0,1,x,y,size)
+}
+function yard(i,message=''){
+ const v=vessels[i],owned=s.fleet?.includes(i),active=s.flagship===i
+ stage('Scheepswerf · '+v.name)
+ campaign={mode:'yard',i}
+ const cost=v.cost.map((n,k)=>n?n+' '+resources[k].toLowerCase():'').filter(Boolean).join(' · ')
+ $('#orders').textContent=message||v.perk+' · '+(active?'Vlaggenschip':owned?'In bezit':testing?'Gratis testbouw':'Stadhuis '+v.level+' · '+cost)
+ command('‹ Vorige',()=>yard((i+2)%3))
+ command(active?'In de vaart':owned?'Kies schip':'Bouw schip',()=>{
+  const error=launchShip(s,i,testing)
+  if(!error)persist()
+  yard(i,error)
+ },true).disabled=active
+ command('Volgende ›',()=>yard((i+1)%3))
+ command('Wereldkaart',openWorld)
 }

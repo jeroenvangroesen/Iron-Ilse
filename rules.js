@@ -1,4 +1,4 @@
-export const names=['Stadhuis','Zagerij','Steengroeve','Graanboerderij','IJzermijn','Kazerne','Legerkamp','Wachttoren','Kanon','Houtloods','Steendepot','Graanschuur','IJzerdepot','Academie']
+export const names=['Stadhuis','Zagerij','Steengroeve','Graanboerderij','IJzermijn','Kazerne','Legerkamp','Wachttoren','Kanon','Houtloods','Steendepot','Graanschuur','IJzerdepot','Academie','Woning']
 export const resources=['Hout','Steen','Graan','IJzer']
 export const cells=[]
 for(let i=-4;i<=4;i++)for(let j=-4;j<=4;j++){
@@ -14,7 +14,7 @@ for(let i=-8;i<=8;i++)for(let j=-8;j<=8;j++){
  const distance=(dx/465)**2+(dy/233)**2
  if(distance>1)outer.push({x:780+dx,y:460+dy,distance})
 }
-cells.push(...outer.sort((a,b)=>a.distance-b.distance).slice(0,plotCount(15)-23))
+cells.push(...outer.sort((a,b)=>a.distance-b.distance).slice(0,plotCount(20)-23))
 export const plots=level=>cells.slice(0,plotCount(level))
 // Coastal sites are outside the building grid.
 export const harborAtScale=scale=>({x:780+446*scale,y:460+286*scale})
@@ -36,6 +36,10 @@ export function workplace(s,i){
  const sites=s.buildings.filter(b=>b.level&&(b.type===1||b.type===2))
  return sites.find(b=>b.type===i+1&&!b.end)||sites.find(b=>!b.end)||sites[0]
 }
+export const buildTime=b=>b.type===14?Math.max(20000,duration(b.level)):duration(b.level)
+export const trips=(b,now)=>Math.floor(Math.max(0,now-b.settled)/20000)
+export const family=(b,now)=>!b.level?0:Math.min(3+b.level,2+Math.floor(Math.max(0,now-(b.settled??now))/60000))
+export const population=s=>5+s.buildings.reduce((n,b)=>n+(b.type===14?family(b,s.time):0),0)
 export function output(s,b){
  let total=30*b.level
  if(b.type===1||b.type===2)for(const i of [0,1]){
@@ -43,10 +47,10 @@ export function output(s,b){
  }
  return total*(1+(s.research?.[3]||0)*.1)
 }
-export const rates=s=>resources.map((_,i)=>s.buildings.reduce((n,b)=>n+(b.type===i+1?output(s,b):0),0)+(s.won?.length||0)*(s.buildings[0].level>i?2:0))
+export const rates=(s,includeHomes=true)=>resources.map((_,i)=>s.buildings.reduce((n,b)=>n+(b.type===i+1?output(s,b):0),0)+(includeHomes&&i===0?3*s.buildings.filter(b=>b.type===14&&b.level).length:0)+(s.won?.length||0)*(s.buildings[0].level>i?2:0))
 export const free=s=>2-s.buildings.filter(b=>b.end).length
 // Each entry gives the town hall levels that grant another building slot.
-const slots=[[1],[1,3,7],[2,5,9],[3,4,8],[4,7],[3,6],[3,8],[2,4,6,9,12],[4,6,9,12],[2,7],[2,7],[3,8],[4,8],[4]]
+const slots=[[1],[1,3,7],[2,5,9],[3,4,8],[4,7],[3,6],[3,8],[2,4,6,9,12],[4,6,9,12],[2,7],[2,7],[3,8],[4,8],[4],[1,2,4,6,8,10,12,14]]
 export const unlockLevel=slots.map(levels=>levels[0])
 export function capacity(s,type){
  const levels=slots[type]
@@ -55,7 +59,7 @@ export function capacity(s,type){
  return {used,limit,next:levels[used]}
 }
 export const unlocked=(s,type)=>unlockLevel[type]<=s.buildings[0].level||s.buildings.some(b=>b.type===type)
-export const duration=l=>[10,45,120,300,1200,3600,7200,14400,21600,28800,28800,28800,28800,28800,28800][l]*1000
+export const duration=l=>[10,45,120,300,1200,3600,7200,14400,21600,28800,28800,28800,28800,28800,28800,36000,43200,50400,57600,64800][l]*1000
 export const housing=s=>s.buildings.reduce((n,b)=>n+(b.type===5?b.level*4:b.type===6?b.level*3:0),0)
 export const units=[
  {name:'Speerwerper',food:20,seconds:30},
@@ -80,7 +84,7 @@ export function train(s,b,test=false,unit=0){
  b.training=s.time+seconds*1000
 }
 export function price(type,l){
- const units=[[30,14,9,6],[20,6,3,2],[24,5,3,2],[20,10,3,2],[24,10,8,2],[24,12,8,3],[22,9,6,1],[18,10,2,2],[24,12,6,6],[16,5,0,0],[16,5,0,0],[16,5,3,0],[16,6,3,2],[25,14,9,3]][type]
+ const units=[[30,14,9,6],[20,6,3,2],[24,5,3,2],[20,10,3,2],[24,10,8,2],[24,12,8,3],[22,9,6,1],[18,10,2,2],[24,12,6,6],[16,5,0,0],[16,5,0,0],[16,5,3,0],[16,6,3,2],[25,14,9,3],[16,5,3,1]][type]
  const available=type?Math.max(unlockLevel[type]-1,l):l
  return units.map((v,i)=>i===0||i<available?v*(l+1)*Math.min(9,Math.max(1,l-2)):0)
 }
@@ -91,13 +95,14 @@ export function requirement(s,b){
   if(used>=limit)return next?(used?'Extra bij stadhuis ':'Vanaf stadhuis ')+next:'Maximum bereikt'
  }
  if(b.end)return 'In aanbouw'
+ if(b.type===14&&!b.end&&s.buildings.some(o=>o.type===14&&o.end))return "Wacht op de houtkar"
  if(b.training)return 'Rekruut in opleiding'
- if(b.level>=15)return 'Hoogste niveau bereikt'
+ if(b.level>=20)return 'Hoogste niveau bereikt'
  if(b.type){
   if(!b.level&&s.buildings[0].end)return 'Wacht tot het stadhuis klaar is'
   if(b.level>=h+1)return 'Verbeter eerst het stadhuis'
  }else{
-  for(let i=1;i<names.length;i++)if(unlocked(s,i)&&!s.buildings.some(o=>o.type===i))return 'Bouw eerst de '+names[i].toLowerCase()
+  for(let i=1;i<names.length;i++)if((i!==14||h>=2)&&unlocked(s,i)&&!s.buildings.some(o=>o.type===i))return 'Bouw eerst de '+names[i].toLowerCase()
   const pending=s.buildings.filter(o=>o.type&&(o.end||o.level<h+1))
   if(pending.length)return 'Verbeter '+pending.length+' gebouw'+(pending.length===1?'':'en')+' tot niveau '+(h+1)
  }
@@ -105,7 +110,13 @@ export function requirement(s,b){
 export function advance(s,now){
  while(now>s.time){
  const next=Math.min(now,...s.buildings.filter(b=>b.end).map(b=>b.end))
- const r=rates(s)
+ const r=rates(s,false)
+ // Each occupied cottage sends a carrier home from the sawmill once per trip.
+ // Count completed deliveries analytically so long absences need no animation loop.
+ for(const b of s.buildings)if(b.type===14){
+  if(b.shipment!==undefined&&next>=b.shipment+14000)b.delivered=true
+  if(b.level)r[0]+=60000*(trips(b,next)-trips(b,s.time))/(next-s.time)
+ }
  s.stock=s.stock.map((v,i)=>Math.min(cap(s,i),v+r[i]*(next-s.time)/60000))
  s.time=next
  for(const b of s.buildings)if(b.training<=next)graduate(s,b)
@@ -128,7 +139,8 @@ export function order(s,b,cell=b.cell,test=false){
  s.stock=s.stock.map((v,i)=>v-cost[i])
  b.cell=cell
  b.worker=s.buildings.some(o=>o.end&&o.worker===0)?1:0
- b.end=s.time+duration(b.level)
+ b.end=s.time+buildTime(b)
+ if(b.type===14)b.shipment=s.time
  if(!b.level)s.buildings.push(b)
 }
 
@@ -153,6 +165,24 @@ export function finishTestBuild(s,b){
 function completeBuild(s,b){
  b.level++
  if(b.type===0)expand(s)
+ if(b.type===14){b.settled??=s.time;delete b.shipment;delete b.delivered}
  delete b.worker
  delete b.end
+}
+
+export const vessels=[
+ {name:'Handelsbrik',level:1,cost:[75,0,0,0],perk:'25% meer buit'},
+ {name:'Fregat',level:6,cost:[320,80,40,120],perk:'1 extra artillerieschot'},
+ {name:'Pantserkruiser',level:11,cost:[440,240,100,620],perk:'2 extra artillerieschoten'}
+]
+export function launchShip(s,i,test=false){
+ const v=vessels[i]
+ if(!v)return 'Onbekend schip'
+ s.fleet??=[]
+ if(!s.fleet.includes(i)){
+  if(!test&&s.buildings[0].level<v.level)return 'Stadhuis '+v.level+' nodig'
+  if(!pay(s,v.cost,test))return 'Onvoldoende voorraad'
+  s.fleet.push(i)
+ }
+ s.flagship=i
 }
