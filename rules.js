@@ -117,7 +117,9 @@ export function advance(s,now){
   if(b.shipment!==undefined&&next>=b.shipment+14000)b.delivered=true
   if(b.level)r[0]+=60000*(trips(b,next)-trips(b,s.time))/(next-s.time)
  }
- s.stock=s.stock.map((v,i)=>Math.min(cap(s,i),v+r[i]*(next-s.time)/60000))
+ const delta=r.map(rate=>rate*(next-s.time)/60000)
+ freight(s,next,delta)
+ s.stock=s.stock.map((v,i)=>Math.min(cap(s,i),v+Math.max(0,delta[i])))
  s.time=next
  for(const b of s.buildings)if(b.training<=next)graduate(s,b)
  for(const b of s.buildings)if(b.end<=next)completeBuild(s,b)
@@ -175,14 +177,54 @@ export const vessels=[
  {name:'Fregat',level:6,cost:[320,80,40,120],perk:'1 extra artillerieschot'},
  {name:'Pantserkruiser',level:11,cost:[440,240,100,620],perk:'2 extra artillerieschoten'}
 ]
+export const activeShip=s=>s.buildings[0].level>=vessels[s.flagship]?.level?s.flagship:null
 export function launchShip(s,i,test=false){
  const v=vessels[i]
  if(!v)return 'Onbekend schip'
+ if(s.buildings[0].level<v.level)return 'Stadhuis '+v.level+' nodig'
  s.fleet??=[]
  if(!s.fleet.includes(i)){
-  if(!test&&s.buildings[0].level<v.level)return 'Stadhuis '+v.level+' nodig'
   if(!pay(s,v.cost,test))return 'Onvoldoende voorraad'
   s.fleet.push(i)
  }
  s.flagship=i
+}
+
+// Times are seconds after arrival at the mine. The last two lifts share the quay.
+export const railSeconds=44
+export const unloadTimes=[15,22,31,33]
+export function railSites(s){
+ if(s.buildings[0].level<11)return
+ const sites=[4,1,2].map(type=>s.buildings.find(b=>b.type===type&&b.level))
+ if(sites.every(Boolean))return sites
+}
+export function railClock(s,now){
+ return Math.max(0,Math.min(railSeconds,(now-s.rail.start)/1000))
+}
+export function freightCount(a){
+ return Math.min(4,Math.floor(a/2))-unloadTimes.filter(at=>a>=at).length
+}
+function freight(s,next,delta){
+ const sites=railSites(s)
+ if(!sites)return
+ const level=sites[0].level
+ const rail=s.rail??={start:s.time,load:level}
+ const period=railSeconds*1000
+ // Integrate production only during loading. Hold the batch size constant
+ // through upgrades and process full offline journeys in one calculation.
+ function account(a,b,n){
+  delta[3]-=(Math.min(8,b)-Math.min(8,a))*n/2
+  for(const [i,at] of unloadTimes.entries())if(a<at&&b>=at){
+   if(i<2)delta[i]+=2*n
+   else delta[3]+=n
+  }
+ }
+ const end=(next-rail.start)/1000
+ account(railClock(s,s.time),end,rail.load)
+ if(end<railSeconds)return
+ const trips=Math.floor((next-rail.start)/period)
+ account(0,railSeconds,(trips-1)*level)
+ rail.start+=trips*period
+ rail.load=level
+ account(0,railClock(s,next),level)
 }

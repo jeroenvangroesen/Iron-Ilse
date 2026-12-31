@@ -1,4 +1,4 @@
-import {fresh,cells,plotCount,wallEdges,names} from './rules.js'
+import {railSites,railSeconds,fresh,cells,plotCount,wallEdges,names} from './rules.js'
 const slot=test=>test?'iron-isles.test':'iron-isles.v1'
 export function parse(raw){
  const s=JSON.parse(raw)
@@ -22,6 +22,7 @@ export function parse(raw){
   if(b.level&&!valid(b.settled,0,s.time))throw Error('Ongeldige verhuisdatum')
   if(b.end&&!valid(b.shipment,0,s.time))throw Error('Ongeldige houtlevering')
  }
+ if(s.rail!==undefined&&(!s.rail||!railSites(s)||!valid(s.rail.start,Math.max(0,s.time-railSeconds*1000+1),s.time)||!valid(s.rail.load,1,railSites(s)[0].level)))throw Error('Ongeldige treinrit')
  s.fleet??=[]
  if(!Array.isArray(s.fleet)||s.fleet.some(i=>!valid(i,0,2))||new Set(s.fleet).size!==s.fleet.length||(s.flagship!=null&&!s.fleet.includes(s.flagship)))throw Error('Ongeldige vloot')
  const edges=wallEdges(s.land)

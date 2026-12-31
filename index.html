@@ -55,6 +55,9 @@ section canvas{display:block;margin:auto;width:64px;height:60px}section button:d
 #orders{display:inline-block;background:#082732dc;padding:6px 12px;border-radius:12px;margin-bottom:6px}
 section{max-width:min(100%,850px)}
 @media(max-width:600px){#commands button{font-size:12px;padding:5px 8px}footer{gap:3px;flex-wrap:wrap}footer button,#build{padding:5px;font-size:12px}}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:8px}.cards button{margin:0;min-width:0;padding:4px}.cards small{margin:2px auto}.cards canvas{height:48px;width:52px}section[data-mode=build]{width:min(100%,560px);max-height:82vh}section[data-mode=build]>button{padding:5px 8px}#commands button:disabled{opacity:.83;background:#193440;color:#eed7ad} @media(max-width:550px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+section output{display:block;white-space:pre-line;font-variant-numeric:tabular-nums;line-height:1.75;color:#ffe4a9;margin:6px auto}section[data-mode=menu]{width:min(580px,98%)}section[data-mode=menu] button{min-height:37px}button:focus-visible{outline:3px solid ivory;outline-offset:1px}
+.passengers{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;width:100%}.passengers>div{display:flex;align-items:center;gap:6px;background:#102732e8;border-radius:12px;padding:4px}.passengers button{padding:4px 10px;min-width:34px;min-height:34px}.passengers button:disabled{opacity:.55!important}@media(max-width:700px){.passengers>div{gap:4px;font-size:12px}.passengers span{width:85px}.passengers{gap:3px}}
 </style>
 <canvas></canvas><main><nav><button id="hq">Dorp 1</button><button id="crew"></button><aside></aside></nav>
 <footer><button id="menu" aria-label="Instellingen">☰</button><button id="minus">−</button><button id="plus">+</button><button id="fit">Eiland</button><button id="camp">Kamp</button><button id="port">Haven</button><button id="build" class="gold">Bouwen</button></footer>

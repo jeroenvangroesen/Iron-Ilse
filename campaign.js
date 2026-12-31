@@ -1,4 +1,4 @@
-import {cells,wallEdges,cap,resources,units,fresh,pay} from './rules.js'
+import {activeShip,cells,wallEdges,cap,resources,units,fresh,pay} from './rules.js'
 
 export const islands=['Schedelbaai','Rietbank','Askaap','Tandrif','Palmeiland','De Vuurkroon']
 export const factions=['Vrijbuiters','Rifwacht','Aslegioen']
@@ -24,6 +24,10 @@ export function fortify(s,key,kind,testing){
 export function sampleVillage(level=6){
  const s=fresh(Date.now())
  s.buildings=[11,7,15,13,1,21,17,5,9,3,14,18,4,0].map((cell,type)=>({type,level,cell}))
+ if(level>=11){
+  for(const [type,cell] of [[4,53],[1,32],[2,54]])s.buildings[type].cell=cell
+  s.buildings.push({type:14,cell:7,level,settled:s.time})
+ }
  s.land=level;s.troops=[5,5,4];s.recruits=14;s.stock.fill(900)
  for(const [key,pair] of wallEdges(level)){
   const [[x,y],[u,v]]=pair
@@ -65,7 +69,7 @@ export function createBattle(s,id,side,counts){
   const row=unit===2?0:unit===0?1:2
   army.push({unit,x:780+entry[0]*fieldScale+(n%5-2)*38,y:460+entry[1]*fieldScale+row*24+Math.floor(n/5)*17,hp,max:hp,damage:[13,11,8][unit]*factor,range:[152,255,52][unit],speed:[90,82,106][unit],cd:n*.08})
  }
- return {id,defense,fieldScale,structures,army,barriers,effects:[],elapsed:0,focus:null,shells:2+(defense?0:s.flagship||0),side,entry}
+ return {id,defense,fieldScale,structures,army,barriers,effects:[],elapsed:0,focus:null,shells:2+(defense?0:activeShip(s)||0),side,entry}
 }
 function damage(b,target,amount,from){
  target.hp=Math.max(0,target.hp-amount)
@@ -146,7 +150,7 @@ export function settle(s,b){
    s.medals+=medals
    let loot=0
    s.stock=s.stock.map((v,i)=>{
-    const amount=i>=s.buildings[0].level?0:Math.min(cap(s,i)-v,Math.floor((first?95:30)*(1+b.id)*(s.flagship===0?1.25:1)))
+    const amount=i>=s.buildings[0].level?0:Math.min(cap(s,i)-v,Math.floor((first?95:30)*(1+b.id)*(activeShip(s)===0?1.25:1)))
     loot+=amount;return v+amount
    })
    result+=' · +'+medals+' medaille'+(medals>1?'s':'')+' · '+Math.floor(loot)+' buit'
