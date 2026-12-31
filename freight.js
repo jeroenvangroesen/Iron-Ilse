@@ -1,5 +1,5 @@
-import {railSlope,localRail} from './railway.js?v=080'
-import {freightCount} from './rules.js?v=080'
+import {railSlope,localRail} from './railway.js?v=081'
+import {freightCount} from './rules.js?v=081'
 
 // World dimensions match the Blender models, not the current screen size.
 const rise=Math.sqrt(1-railSlope**2)
@@ -191,7 +191,7 @@ export function freightScene(g,sheet,rail,state,level,t){
  parts.push({y:car.y,draw:()=>drawStock(g,sheet,car,2,count)})
  parts.push({y:engine.y,draw:()=>{
   drawStock(g,sheet,engine,level<16?0:1,0)
-  if(level<16){connectingRod(g,engine,state.d);exhaust(g,engine,t,state.stop<0)}
+  if(level<16){connectingRod(g,engine,state.wheel??state.d);exhaust(g,engine,t,state.stop<0)}
  }})
  return parts
 }

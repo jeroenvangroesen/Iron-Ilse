@@ -1,4 +1,4 @@
-import {cells,islandScale,wallEdges} from './rules.js?v=080'
+import {cells,islandScale,wallEdges} from './rules.js?v=081'
 
 // Four steps along each half-axis of a plot. In this grid the isometric
 // footprints have integer corners, even where adjoining plots share a path.
@@ -114,7 +114,7 @@ export function planRoads(s,rail=null){
   return list
  })
  let search=0
- function connect(starts,building=true){
+ function connect(starts){
   search++
   const queue=[]
   function offer(n,cost,prev){
@@ -141,7 +141,7 @@ export function planRoads(s,rail=null){
     const turn=prev&&n.id-prev.n.id!==d
     offer(q,cost+(q.x===n.x||q.y===n.y?10:14)+(turn?7:0),step)
    }
-   if(building&&n.passages)for(const q of n.passages)offer(q,cost+5000,step)
+   if(n.passages)for(const q of n.passages)offer(q,cost+5000,step)
   }
  }
  const pending=new Set(s.buildings.keys())
@@ -212,37 +212,52 @@ export function planRoads(s,rail=null){
    return goal
   }))
  }
+ const tunnels=[]
+ function underRail(a,b){
+  if(!tunnels.some(pair=>pair.includes(a)&&pair.includes(b)))tunnels.push([a,b])
+ }
  // Rejoin a street after the village changes, including while walking.
  // Others may have built on the old road or moved the worker's destination.
  function rejoin(pos,goal){
   if(pos.x===goal.x&&pos.y===goal.y)return [goal]
   let start,nearest=Infinity
   const [x,y]=at(pos)
+  // A new bend may cover the former workbench. Consider both shoulders
+  // so we can step off on the side that still has a path to the village.
+  const onTrack=track[index(Math.round(x),Math.round(y))]
+  const shoulders=[]
   for(const n of nodes){
    if(!n)continue
    const d=(n.x-x)**2+(n.y-y)**2
    if(d<nearest){start=n;nearest=d}
+   if(onTrack&&d<=5)shoulders.push({n,cost:d*100})
   }
-  let step=connect([{n:start,cost:0}],false)
+  let step=connect(shoulders.length?shoulders:[{n:start,cost:0}])
   if(!step)return []
   const finish=approach.get(goal)||[goal]
   const path=route(step.n.point,finish[0])
   if(!path.length)return []
-  while(step.prev){step=step.prev;path.unshift(step.n.point)}
+  while(step.prev){
+   // A worker can be left inside a rail loop with no buildings and thus
+   // no existing street. Use a legal underpass for the trip back out.
+   if(step.n.passages?.includes(step.prev.n))underRail(step.n.point,step.prev.n.point)
+   step=step.prev
+   path.unshift(step.n.point)
+  }
   // Preserve a fractional step unless the old position has been built
   // over, in which case resume at the nearest unobstructed edge.
-  if(nearest>0&&nearest<=.51&&!centres.some(([u,v])=>Math.abs(u-x)+Math.abs(v-y)<4-1e-8)){
+  if(!onTrack&&nearest>0&&nearest<=.51&&!centres.some(([u,v])=>Math.abs(u-x)+Math.abs(v-y)<4-1e-8)){
    path.unshift({x:pos.x,y:pos.y})
   }
   return path.concat(finish.slice(1))
  }
  // Join straight runs into one texture, including opposite arms of a fork.
- const streets=[],tunnels=[]
+ const streets=[]
  for(const n of tree){
   if(!n.parent)continue
   const d=n.parent.id-n.id
   if(n.passages?.includes(n.parent)){
-   tunnels.push([n.point,n.parent.point])
+   underRail(n.point,n.parent.point)
    continue
   }
   if(nodes[n.id-d]?.parent===n)continue

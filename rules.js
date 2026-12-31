@@ -115,6 +115,7 @@ export function requirement(s,b){
   if(used>=limit)return next?(used?'Extra bij stadhuis ':'Vanaf stadhuis ')+next:'Maximum bereikt'
  }
  if(b.end)return 'In aanbouw'
+ if(b.moveTo!=null)return 'Wacht op vrij spoor'
  if(b.planned)return 'Bouwrij · plek '+b.planned
  if(b.type===14&&!b.end&&s.buildings.some(o=>o.type===14&&(o.end||o.planned)))return "Wacht op de houtkar"
  if(b.training)return 'Rekruut in opleiding'
@@ -147,9 +148,9 @@ export function advance(s,now){
  }
 }
 export function order(s,b,cell=b.cell,test=false){
- if(!Number.isInteger(cell)||!cells[cell]||cell>=plotCount(s.land)||s.buildings.some(o=>o!==b&&o.cell===cell))return 'Kies een vrije plek'
+ if(!Number.isInteger(cell)||!cells[cell]||cell>=plotCount(s.land)||s.buildings.some(o=>o!==b&&(o.cell===cell||o.moveTo===cell)))return 'Kies een vrije plek'
  if(b.end)return 'In aanbouw'
- if(b.level&&cell!==b.cell){b.cell=cell;return}
+ if(b.level&&cell!==b.cell){b.cell=cell;delete b.moveTo;return}
  const reason=requirement(s,b)
  if(reason)return reason
  if(!b.level){
@@ -245,13 +246,68 @@ export function launchShip(s,i,test=false){
 // Times are seconds after arrival at the mine. The last two lifts share the quay.
 export const railSeconds=44
 export const unloadTimes=[15,22,31,33]
+const railLegs=[[8,13],[15,20],[22,29],[33,railSeconds]]
 export function railSites(s){
  if(s.buildings[0].level<11)return
  const sites=[4,1,2].map(type=>s.buildings.find(b=>b.type===type&&b.level))
  if(sites.every(Boolean))return sites
 }
+// A detour adds two knots to the current trip's clock. Both axes are in
+// milliseconds relative to rail.start. Outside detours the clock runs 1:1.
+function railTime(rail,value,from,to){
+ let x=0,y=0
+ for(const point of rail.timing??[]){
+  if(value<point[from])return y+(value-x)*(point[to]-y)/(point[from]-x)
+  x=point[from];y=point[to]
+ }
+ return y+(value-x)
+}
 export function railClock(s,now){
- return Math.max(0,Math.min(railSeconds,(now-s.rail.start)/1000))
+ const nominal=railTime(s.rail,now-s.rail.start,'elapsed','nominal')
+ return Math.max(0,Math.min(railSeconds,nominal/1000))
+}
+export function railArrival(s,arrival){
+ const elapsed=railTime(s.rail,arrival*1000,'nominal','elapsed')
+ const wall=s.rail.start+Math.floor(elapsed)
+ // Check the forward clock before rounding up. Decimal seconds can land
+ // just above an exact millisecond after a round trip through both axes.
+ return !Number.isInteger(elapsed)&&railClock(s,wall)<arrival?wall+1:wall
+}
+export function extendRailLeg(s,now,arrival,seconds){
+ const leg=railLegs.find(([,end])=>end===arrival)
+ if(!leg||!s.rail||!Number.isSafeInteger(now)||now<s.time||!Number.isFinite(seconds))return
+ // A route may be replanned while the crane is still moving. Only stretch
+ // the running time after departure, never the crane animation or its lifts.
+ const departure=Math.max(now,railArrival(s,leg[0]))
+ const current=railArrival(s,arrival)
+ if(departure>=current||seconds<=(current-departure)/1000)return
+ const {rail}=s
+ const elapsed=departure-rail.start
+ const ms=Math.floor(seconds*1000)
+ const end=elapsed+ms+(ms/1000<seconds?1:0)
+ const extra=end-(current-rail.start)
+ if(!Number.isSafeInteger(railArrival(s,railSeconds)+extra))return
+ const nominal=railTime(rail,elapsed,'elapsed','nominal')
+ // Keep the part already travelled and shift any later scheduled detours.
+ const previous=rail.timing??[]
+ rail.timing=previous.filter(p=>p.elapsed<elapsed)
+ rail.timing.push({nominal,elapsed},{nominal:arrival*1000,elapsed:end})
+ for(const p of previous)if(p.nominal>arrival*1000){
+  rail.timing.push({nominal:p.nominal,elapsed:p.elapsed+extra})
+ }
+}
+export function validRailTiming(rail){
+ if(rail.timing===undefined)return true
+ if(!Array.isArray(rail.timing)||!rail.timing.length)return false
+ let nominal=0,elapsed=0
+ for(const point of rail.timing){
+  if(!Number.isFinite(point?.nominal)||point.nominal<=nominal||
+     !Number.isSafeInteger(point.elapsed)||point.elapsed<=elapsed)return false
+  const extra=(point.elapsed-elapsed)-(point.nominal-nominal)
+  if(extra<0||extra>0&&!railLegs.some(([from,to])=>nominal>=from*1000&&point.nominal<=to*1000))return false
+  nominal=point.nominal;elapsed=point.elapsed
+ }
+ return railLegs.some(([,to])=>nominal===to*1000)
 }
 export function freightCount(a){
  return Math.min(4,Math.floor(a/2))-unloadTimes.filter(at=>a>=at).length
@@ -271,12 +327,14 @@ function freight(s,next,delta){
    else delta[3]+=n
   }
  }
- const end=(next-rail.start)/1000
- account(railClock(s,s.time),end,rail.load)
- if(end<railSeconds)return
- const trips=Math.floor((next-rail.start)/period)
- account(0,railSeconds,(trips-1)*level)
- rail.start+=trips*period
+ const end=railArrival(s,railSeconds)
+ account(railClock(s,s.time),railClock(s,next),rail.load)
+ if(next<end)return
+ const trips=Math.floor((next-end)/period)
+ account(0,railSeconds,trips*level)
+ rail.start=end+trips*period
+ delete rail.timing
+ delete rail.detour
  rail.load=level
  account(0,railClock(s,next),level)
 }

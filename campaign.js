@@ -1,5 +1,5 @@
-import {activeShip,cells,wallEdges,cap,fresh,pay} from './rules.js?v=080'
-import {missions} from './archipelago.js?v=080'
+import {activeShip,cells,wallEdges,cap,fresh,pay} from './rules.js?v=081'
+import {missions} from './archipelago.js?v=081'
 
 export const islands=missions.map(m=>m.name)
 export const factions=['Vrijbuiters','Rifwacht','Aslegioen']

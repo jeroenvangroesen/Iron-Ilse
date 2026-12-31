@@ -1,4 +1,4 @@
-import {cells} from './rules.js?v=080'
+import {cells} from './rules.js?v=081'
 
 // Scene time starts when the village becomes visible. A house order has
 // its own clock, which keeps running when the player leaves or reloads.

@@ -1,19 +1,20 @@
-import {planRoads} from './roads.js?v=080'
-import {chapters,missions,objectives} from './archipelago.js?v=080'
-import {frontier,explored,starCount,totalStars,raidDue,patrol,nextWave,waveIsland,planAttack,ability,debrief,milestones,earn} from './voyages.js?v=080'
-import {electricFacade,illuminateFacade} from './daylight.js?v=080'
-import {planRail,stationSites,rollingStock,railJoin,railSlope} from './railway.js?v=080'
-import {drawTrackbed} from './trackbed.js?v=080'
-import {drawRailPier} from './pier.js?v=080'
-import {freightScene} from './freight.js?v=080'
-import {tradeRoutes,cargoCost,tradeRemaining,dispatch,unloadTrade,activeShip,railSites,railClock,freightCount,vessels,launchShip,buildTime,family,population,wallEdges,pay} from './rules.js?v=080'
-import {islands,discoveries,researchPrice,learn,fortify,edgeCost,sampleVillage,reach,createBattle,stepBattle,bombard,settle} from './campaign.js?v=080'
-import {soldier,drawCamp,villageSoldier} from './camp.js?v=080'
-import {walk,cartTrip} from './walking.js?v=080'
-import {units,graduate,trainees,recruitSite,enlist,buildingQueue,reserve,accelerate,output,workplace,finishTestBuild,plots,plotCount,islandScale,harborAtScale,capacity,housing,fresh,unlocked,requirement,cells,advance,rates,free,names,resources,cap,order,price} from './rules.js?v=080'
-import {save,load,parse} from './storage.js?v=080'
+import {planRoads} from './roads.js?v=081'
+import {chapters,missions,objectives} from './archipelago.js?v=081'
+import {frontier,explored,starCount,totalStars,raidDue,patrol,nextWave,waveIsland,planAttack,ability,debrief,milestones,earn} from './voyages.js?v=081'
+import {electricFacade,illuminateFacade} from './daylight.js?v=081'
+import {serviceRail,switchRail,trainAt} from './railservice.js?v=081'
+import {rerouteRail,railSlope} from './railway.js?v=081'
+import {drawTrackbed} from './trackbed.js?v=081'
+import {drawRailPier} from './pier.js?v=081'
+import {freightScene} from './freight.js?v=081'
+import {tradeRoutes,cargoCost,tradeRemaining,dispatch,unloadTrade,activeShip,railSites,vessels,launchShip,buildTime,family,population,wallEdges,pay} from './rules.js?v=081'
+import {islands,discoveries,researchPrice,learn,fortify,edgeCost,sampleVillage,reach,createBattle,stepBattle,bombard,settle} from './campaign.js?v=081'
+import {soldier,drawCamp,villageSoldier} from './camp.js?v=081'
+import {walk,cartTrip} from './walking.js?v=081'
+import {units,graduate,trainees,recruitSite,enlist,buildingQueue,reserve,accelerate,output,workplace,finishTestBuild,plots,plotCount,islandScale,harborAtScale,capacity,housing,fresh,unlocked,requirement,cells,advance,rates,free,names,resources,cap,order,price} from './rules.js?v=081'
+import {save,load,parse} from './storage.js?v=081'
 const $=q=>document.querySelector(q), canvas=$('canvas'),ctx=canvas.getContext('2d'),panel=$('section')
-const release='0.8.0'
+const release='0.8.1'
 let sandbox=false,originalVillage,wallTool='wall',campaign=null,worldButtons=[],lastStep=0,weather=0,soundOn=false,ambient
 let tracking=false,followWood=false,railMap
 let testing=true
@@ -199,6 +200,15 @@ units.forEach((_,i)=>$('#unit'+i).onclick=()=>{
 function tick(){
  const oldLevel=s.buildings[0].level,before=free(s),army=s.recruits,planned=buildingQueue(s).length
  advance(s,Date.now())
+ for(const b of s.buildings)if(b.moveTo!=null&&!b.end&&s.rail){
+  const path=trackChange(b,b.moveTo)
+  if(!path)continue
+  b.cell=b.moveTo;delete b.moveTo
+  railMap=switchRail(s,path,railMap.last,s.time,railMap)
+  if(mode==='detail'&&selected===b)select(b)
+  note(names[b.type]+' verplaatst · spoor vrij')
+  persist()
+ }
  if(before!==free(s)||planned!==buildingQueue(s).length||army!==s.recruits){
   if(selected&&mode==='detail')select(selected)
   if(mode==='build')$('#build').onclick()
@@ -290,11 +300,38 @@ function preview(level){
  action('Terug',close)
 }
 const costs=b=>testing?'Onbeperkt':price(b.type,b.level).map((v,i)=>v?v+' '+resources[i].toLowerCase():'').filter(Boolean).join(' · ')
+function trackChange(b,cell){
+ trainPosition(s.time)
+ const loading=railMap.stations[railMap.last.stop]
+ if(loading){
+  const c=cells[cell]
+  const clearance=p=>Math.abs(p.x-c.x)+Math.abs((p.y-c.y)/railSlope)
+  if(clearance(loading.mast)<99||clearance(loading.pad)<119)return
+ }
+ const target={...b,cell}
+ const buildings=b.level?s.buildings.map(o=>o===b?target:o):[...s.buildings,target]
+ return rerouteRail({...s,buildings},railMap,railMap.last)
+}
 function submit(b,cell){
  if(placing===b&&b.level&&cell===b.cell){close();return note('Gebouw blijft staan')}
  tick()
+ const changes=cell!==b.cell&&Number.isInteger(cell)&&cell>=0&&cell<plotCount(s.land)
+ if(changes&&s.buildings.some(o=>o!==b&&(o.cell===cell||o.moveTo===cell)))return note('Kies een vrije plek')
+ let path
+ if(changes&&s.rail&&railSites(s)){
+  path=trackChange(b,cell)
+  if(!path){
+   if(!b.level||b.end)return note('De trein gebruikt dit vak. Wacht tot het spoor vrij is.')
+   b.moveTo=cell;close();persist()
+   return note('Verplaatsing gepland · zodra het spoor vrij is')
+  }
+ }
  const error=order(s,b,cell,testing)
  if(error)return note(error)
+ if(path){
+  delete b.moveTo
+  railMap=switchRail(s,path,railMap.last,s.time,railMap)
+ }
  close();tick();persist();note(b.end?'Bouw gestart':'Verplaatst')
 }
 function place(b){
@@ -369,6 +406,7 @@ function select(b){
   const used=accelerate(s,b)
   if(used){tick();persist();select(b);note(clock(used)+' bouwtijd gebruikt')}
  },true)
+ if(b.moveTo!=null)tool('Verplaatsing annuleren',()=>{delete b.moveTo;persist();select(b)})
  if(b.planned)tool('Bekijk bouwrij',()=>$('#crew').onclick())
  if(testing&&(!reason||b.end))tool(b.end?'Direct klaar':'Instant upgrade',()=>{
   const started=b.end
@@ -385,7 +423,7 @@ function select(b){
  if([1,2,4].includes(b.type)&&railSites(s))tool('Volg trein',trackTrain)
  if(b.type===13&&b.level)tool('Onderzoek',academy)
  if([5,6].includes(b.type)&&b.level)tool('Legerkamp',()=>openCamp(false))
- if(!b.end&&!b.planned&&b.level)tool('Verplaats',()=>place(b))
+ if(!b.end&&b.moveTo==null&&!b.planned&&b.level)tool('Verplaats',()=>place(b))
  action('Sluit',close)
 }
 let buildGroup=0
@@ -447,7 +485,7 @@ $('aside').onclick=()=>{
  refreshStock()
  if(railSites(s)){
   const n=s.rail?.load??railSites(s)[0].level
-  group('explain').textContent='Per rit van 44 seconden reserveert de mijn '+4*n+' ijzer. De trein levert '+2*n+' hout, '+2*n+' steen en '+2*n+' ijzer.'
+  group('explain').textContent='Per rit reserveert de mijn '+4*n+' ijzer. De trein levert '+2*n+' hout, '+2*n+' steen en '+2*n+' ijzer.'
   action('Volg goederentrein',trackTrain,true)
  }
  action('Sluit',close)
@@ -570,7 +608,7 @@ canvas.onpointermove=e=>{
  }
  if(start){
  if(Math.hypot(start.x-e.x,start.y-e.y)<7)return
- if(!demo&&selected&&pick(world(start.x,start.y))===selected){drag=selected;place(drag)}
+ if(!demo&&selected&&!selected.end&&!selected.planned&&selected.moveTo==null&&pick(world(start.x,start.y))===selected){drag=selected;place(drag)}
  start=null
  }
  if(!drag){manualView=true;followWood=false;cx-=(e.x-a.x)/z;cy-=(e.y-a.y)/z;bounds()}
@@ -590,7 +628,12 @@ canvas.onpointerup=e=>{
  const i=plots(mapLevel()).findIndex(c=>Math.abs(c.x-p.x)/104+Math.abs(c.y-p.y)/62<=1)
  submit(placing,i);return
  }
- const b=pick(p);if(b)select(b);else close()
+ const reserved=s.buildings.find(o=>{
+  if(o.moveTo==null)return false
+  const c=cells[o.moveTo]
+  return Math.abs(c.x-p.x)/104+Math.abs(c.y-p.y)/62<=1
+ })
+ const b=reserved||pick(p);if(b)select(b);else close()
 }
 function oval(x,y,r,h,color){
  ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,r,h,0,0,7);ctx.fill()
@@ -840,7 +883,8 @@ function frame(t){
  const trainState=!demo&&s.rail&&railSites(s)?trainPosition():null
  if(tracking&&trainState){
   const {car,engine}=trainState.stock
-  const remaining=railMap.marks[3]-trainState.d
+  const quay=railMap.stops[3]
+  const remaining=Math.hypot(car.x-quay.x,(car.y-quay.y)/railSlope)
   const dockPan=clamp(1-remaining/230,0,1)
   const nearDock=dockPan*dockPan*(3-2*dockPan)
   cx=car.x*.65+engine.x*.35+56*nearDock
@@ -882,12 +926,19 @@ function frame(t){
  ctx.restore()
  }
  if(placing||overview)plots(land).forEach((c,i)=>{
-  const blocked=(demo||s.buildings).some(b=>b.cell===i)
+  const blocked=(demo||s.buildings).some(b=>b.cell===i||b.moveTo===i)
   plotHighlight(c.x,c.y,placing?.cell===i,blocked,i>=plotCount(land-1)&&land>1)
  })
  journeyText=''
  const transport=demo?[]:woodRoute(t)
- if(trainState)drawTrackbed(ctx,railMap)
+ if(trainState){
+  drawTrackbed(ctx,railMap)
+  for(const b of s.buildings)if(b.moveTo!=null){
+   const c=cells[b.moveTo]
+   plotHighlight(c.x,c.y,true,true,false)
+   paintBadge(ctx,5,c.x,c.y-48,36)
+  }
+ }
  if(!demo)drawEdges(mode==='edges')
  if(selected&&reach(selected)){
   ctx.save()
@@ -2085,10 +2136,13 @@ function peopleMenu(){
  action('Sluit',close)
 }
 function tryHouse(){
+ tick()
  const b={type:14,level:0}
- const cell=[17,16,13,15,...plots(s.land).keys()].find(i=>!s.buildings.some(o=>o.cell===i))
+ let path
+ const cell=[17,16,13,15,...plots(s.land).keys()].find(i=>!s.buildings.some(o=>o.cell===i||o.moveTo===i)&&(!s.rail||(path=trackChange(b,i))))
  const error=order(s,b,cell,true)
  if(error)return note(error)
+ if(path)railMap=switchRail(s,path,railMap.last,s.time,railMap)
  close();tick();persist();followWood=true;frameRoute()
 }
 function frameRoute(){
@@ -2497,32 +2551,9 @@ function trackTrain(){
  beforeFollowing=[cx,cy,z,manualView]
  close();note("");tracking=true;followWood=false;z=freightZoom()
 }
-function trainPosition(){
- const sites=railSites(s)
- const key=[s.land,...s.buildings.map(b=>b.cell),...sites.map(b=>b.cell)].join('/')
- if(key!==railMap?.key||railMap.owner!==s){
-  const previous=railMap?.owner===s?railMap.last:null
-  railMap={key,owner:s,...planRail(s),previous}
-  railMap.stations=stationSites(railMap)
- }
- const a=railClock(s,Date.now()),{marks,at}=railMap
- const stop=a<8?0:a<13?-1:a<15?1:a<20?-1:a<22?2:a<29?-1:a<33?3:-1
- const leg=a<13?0:a<20?1:a<29?2:3
- const f=clamp((a-[8,15,22,33][leg])/[5,5,7,11][leg],0,1)
- const start=marks[leg],end=marks[(leg+1)%4],progress=f*f*(3-2*f)
- let d=start+(end-start)*progress
- // During a relocation join the closest safe point on the new leg, then
- // cover its remaining length in time for the scheduled unloading.
- const old=railMap.previous
- if(old&&old.leg===leg&&stop<0&&old.stop<0&&a>=old.a){
-  if(old.join===undefined){
-   old.join=railJoin(railMap,old,start,end,d)
-   old.progress=progress
-  }
-  d=old.join+(end-old.join)*(progress-old.progress)/Math.max(1e-8,1-old.progress)
- }else railMap.previous=null
- return railMap.last={a,stop,leg,d,p:at(d),stock:rollingStock(railMap,d),load:freightCount(a)}
-
+function trainPosition(now=Date.now()){
+ railMap=serviceRail(s,railMap,now)
+ return railMap.last=trainAt(s,railMap,now)
 }
 function railCaption({leg,load,stop}){
  const destination=['Zagerij','Steengroeve','Haven','IJzermijn'][leg]

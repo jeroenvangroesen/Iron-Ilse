@@ -1,5 +1,5 @@
-import {missions} from './archipelago.js?v=080'
-import {settle} from './campaign.js?v=080'
+import {missions} from './archipelago.js?v=081'
+import {settle} from './campaign.js?v=081'
 
 // Map progress is sequential. Old maps with scouts already paid for remain
 // available even if earlier battles have not yet been fought.

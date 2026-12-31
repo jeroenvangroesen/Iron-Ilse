@@ -1,5 +1,5 @@
-import {missions} from './archipelago.js?v=080'
-import {tradeRoutes,buildingQueue,free,railSites,railSeconds,fresh,cells,plotCount,wallEdges,names} from './rules.js?v=080'
+import {missions} from './archipelago.js?v=081'
+import {tradeRoutes,buildingQueue,free,railSites,railSeconds,railArrival,validRailTiming,fresh,cells,plotCount,wallEdges,names} from './rules.js?v=081'
 const slot=test=>test?'iron-isles.test':'iron-isles.v1'
 export function parse(raw){
  const s=JSON.parse(raw)
@@ -26,6 +26,7 @@ export function parse(raw){
  const queue=buildingQueue(s)
  if(queue.length>3||(queue.length&&free(s)!==0)||queue.some((b,i)=>b.planned!==i+1||b.end||b.training||!b.type||b.level>s.land||b.level>=20))throw Error('Ongeldige bouwrij')
  for(const b of s.buildings){
+  if(b.moveTo!==undefined&&(!s.rail||!b.level||b.end||!valid(b.moveTo,0,plotCount(s.land)-1)||s.buildings.some(o=>o.cell===b.moveTo||o!==b&&o.moveTo===b.moveTo)))throw Error('Ongeldige verplaatsing')
   if(b.planned!==undefined&&!valid(b.planned,1,3))throw Error('Ongeldige reservering')
   if(b.line!==undefined&&(!b.training||!Array.isArray(b.line)||b.line.length>5||b.line.some(i=>!valid(i,0,2))))throw Error('Ongeldige opleidingsrij')
  }
@@ -33,7 +34,11 @@ export function parse(raw){
   if(b.level&&!valid(b.settled,0,s.time))throw Error('Ongeldige verhuisdatum')
   if(b.end&&!valid(b.shipment,0,s.time))throw Error('Ongeldige houtlevering')
  }
- if(s.rail!==undefined&&(!s.rail||!railSites(s)||!valid(s.rail.start,Math.max(0,s.time-railSeconds*1000+1),s.time)||!valid(s.rail.load,1,railSites(s)[0].level)))throw Error('Ongeldige treinrit')
+ if(s.rail!==undefined){
+  const rail=s.rail,mine=railSites(s)?.[0]
+  if(!rail||!mine||!valid(rail.start,0,s.time)||!valid(rail.load,1,mine.level)||!validRailTiming(rail)||
+     !valid(railArrival(s,railSeconds),s.time+1,Number.MAX_SAFE_INTEGER))throw Error('Ongeldige treinrit')
+ }
  s.fleet??=[]
  if(!Array.isArray(s.fleet)||s.fleet.some(i=>!valid(i,0,2))||new Set(s.fleet).size!==s.fleet.length||(s.flagship!=null&&!s.fleet.includes(s.flagship)))throw Error('Ongeldige vloot')
  if(s.voyage!==undefined&&(!s.voyage||!valid(s.voyage.route,0,tradeRoutes.length-1)||!valid(s.voyage.start,0,s.time)||!s.fleet.includes(0)||!s.won.includes(tradeRoutes[s.voyage.route].id)))throw Error('Ongeldige handelsvaart')

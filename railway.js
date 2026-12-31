@@ -1,4 +1,4 @@
-import {cells,plots,harbor,railSites} from './rules.js?v=080'
+import {cells,plots,harbor,railSites} from './rules.js?v=081'
 
 // Measure along the ground, before the island's isometric projection.
 export const railSlope=62/104
@@ -74,7 +74,7 @@ function profiles(u,v){
 
 // Junctions are corners of the isometric plots. The diagonal edges are
 // permanent rights of way. A straight crossing is legal only on empty land.
-export function planRail(s){
+export function planRail(s,constraint=null){
  const sites=railSites(s)
  if(!sites)return null
  const buildings=s.buildings.map(b=>cells[b.cell])
@@ -124,17 +124,20 @@ export function planRail(s){
    q.edges.push({q:p,u:{x:-x/len,y:-y/len},len})
   }
  }
- // Search all three legs together. Remember the arrival direction so a
- // stop cannot force an immediate U-turn or fold the engine over its wagon.
- const dist=railLength
- const queue=[],best=new Map()
- const remaining=[dist(stops[1],stops[2])+dist(stops[2],quay),dist(stops[2],quay),0]
+ // Search through the loading bays in order. When editing a running
+ // line, a short sequence of directed edges underneath the train is
+ // compulsory. The planner is free to lay new track on both sides.
+ const targets=constraint?routeTargets(stops,vertices,constraint):stops.map((p,stop)=>({p,stop}))
+ if(!targets)return null
+ const last=targets.length-1,queue=[],best=new Map()
+ const remaining=Array(targets.length).fill(0)
+ for(let i=last-1;i>=0;i--)remaining[i]=remaining[i+1]+railLength(targets[i].p,targets[i+1].p)
  function enqueue(p,prev,cost,stage,u=null,bend=0){
-  if(p===stops[stage+1])stage++
+  if(p===targets[stage+1].p)stage++
   const key=[stage,p.id,prev?.p.id].join('/')
   if(cost>=(best.get(key)??Infinity))return
   best.set(key,cost)
-  const score=cost+(stage===3?0:dist(p,stops[stage+1])+remaining[stage])
+  const score=cost+(stage===last?0:railLength(p,targets[stage+1].p)+remaining[stage+1])
   let lo=0,hi=queue.length
   while(lo<hi){
    const mid=(lo+hi)>>1
@@ -143,26 +146,28 @@ export function planRail(s){
   }
   queue.splice(lo,0,{p,prev,cost,stage,key,score,u,bend})
  }
- enqueue(stops[0],null,0,0)
+ enqueue(targets[0].p,null,0,-1)
  let end
  while(queue.length){
   const state=queue.pop(),{p,prev,cost,stage,key}=state
   if(cost>best.get(key))continue
-  if(stage===3){end=state;break}
+  if(stage===last){end=state;break}
+  const hit=stage!==prev?.stage?targets[stage]:null
   for(const {q,u,len} of p.edges){
-   if(q===prev?.p||q===quay&&stage!==2)continue
+   if(hit?.next&&q!==hit.next)continue
+   if(q===prev?.p||q===quay&&stage!==last-1)continue
    if(q.x>quay.x&&q.y>=quay.y-62)continue
    // Keep the rear bogie on clear track when loading at the first stop.
    if(!prev&&q.y===p.y&&occupied.has((p.x+(p.x-q.x)/2)+','+p.y))continue
    // Enter the terminal siding from the west, never from its buffer.
    if(q===quay&&u.x<0)continue
    const dot=prev?state.u.x*u.x+state.u.y*u.y/(railSlope*railSlope):1
-   if(dot<-.001)continue
+   if(dot<-.001||hit?.radius===0&&dot<.999)continue
    let bend=0,extra=0
    if(dot<.999){
     const choices=profiles(state.u,u)
-    const station=stage!==prev.stage
-    const safe=choices.find(c=>(!station||c.radius<=(dot<.5?30:40))&&c.room.every((r,i)=>!p.blocked[i]||r>core+.5))
+    const station=hit?.stop!=null
+    const safe=choices.find(c=>(hit?.radius==null||c.radius===hit.radius)&&(!station||c.radius<=(dot<.5?30:40))&&c.room.every((r,i)=>!p.blocked[i]||r>core+.5))
     if(!safe)continue
     bend=safe.radius
     extra=(station?270:58)*(1-dot)+(70-bend)*.8
@@ -179,11 +184,17 @@ export function planRail(s){
    enqueue(q,state,cost+len+extra,stage,u,bend)
   }
  }
+ if(!end&&constraint)return null
  if(!end)throw Error('Geen spoorverbinding met de haven')
  const route=[]
  for(let step=end;step;step=step.prev)route.push(step)
  route.reverse()
- const points=[],marks=[0],curves=[]
+ const points=[],marks=[0],curves=[],knots=[]
+ function knot(step,radius){
+  const hit=step.stage!==step.prev?.stage?targets[step.stage]:null
+  knots.push({x:step.p.x,y:step.p.y,distance,radius,stop:hit?.stop})
+  if(hit?.stop===1||hit?.stop===2)marks.push(distance)
+ }
  let distance=0
  function add(p){
   if(points.length)distance+=railLength(points.at(-1),p)
@@ -194,27 +205,28 @@ export function planRail(s){
  distance=-56
  add({x:departure.x+(departure.x-first.x)*lead,y:departure.y+(departure.y-first.y)*lead})
  distance=0;points.push({x:departure.x,y:departure.y,distance})
+ knot(route[0],0)
  route.push({p:{x:quay.x+68,y:quay.y}})
  for(let i=1;i<route.length;i++){
   const {p,prev,stage}=route[i],next=route[i+1]?.p
   if(!next){add(p);marks.push(distance);break}
-  const radius=stage===3?58:route[i+1].bend
-  if(!radius){add(p);if(stage!==prev.stage)marks.push(distance);continue}
+  const radius=stage===last?58:route[i+1].bend
+  if(!radius){add(p);knot(route[i],0);continue}
   const inset=q=>({x:p.x+(q.x-p.x)*radius/railLength(q,p),y:p.y+(q.y-p.y)*radius/railLength(q,p)})
   const a=inset(prev.p),b=inset(next)
   for(let j=0;j<=16;j++){
    const t=j/16,u=1-t
    add({x:u*u*a.x+2*t*u*p.x+t*t*b.x,y:u*u*a.y+2*t*u*p.y+t*t*b.y})
    if(j===8){
+    knot(route[i],radius)
     const dot=route[i].u.x*(next.x-p.x)+route[i].u.y*(next.y-p.y)/(railSlope*railSlope)
     if(dot<.999*railLength(p,next))curves.push({distance,radius,square:dot<.5*railLength(p,next)})
    }
-   if(j===8&&stage!==prev.stage&&stage!==3)marks.push(distance)
   }
  }
  add({x:quay.x+68+170,y:quay.y})
  const at=railSampler(points)
- return {points,marks,at,stops:marks.map(at),dock,buildings,yards:sites.map(b=>cells[b.cell]),curves}
+ return {points,marks,knots,constraint,at,stops:marks.map(at),dock,buildings,yards:sites.map(b=>cells[b.cell]),curves}
 }
 
 // Both axles sit on the rail centreline. Use the chord between them for
@@ -253,7 +265,7 @@ export function rollingStock(rail,d){
   const wagonSide=Math.abs(dx*car.uy-dy*car.ux)-19-52*across-19*dot
   const locoSide=Math.abs(dx*engine.uy-dy*engine.ux)-19-40*across-19*dot
   const gap=Math.max(wagonGap,locoGap,wagonSide,locoSide)
-  if(gap>=2)break
+  if(gap>=2-1e-7)break
   step+=Math.min(14,2.1-gap)
   engine=carriage(rail,d+step,29)
  }
@@ -338,28 +350,84 @@ export function stationSites(rail){
  return built
 }
 
-// A changed layout may have a crossing at the old location. Match the
-// heading and both vehicle bodies as well as the wagon's centre. An edit
-// away from the track must not advance, reverse or snap the consist.
-export function railJoin(rail,previous,start,end,scheduled){
- const low=Math.min(start,end),high=Math.max(start,end)
- let best=Infinity,join=scheduled
- function consider(q){
-  const shift=railLength(rail.at(q),previous.p)
-  if(shift>best)return
-  const pose=rollingStock(rail,q)
-  let score=shift+.006*Math.abs(q-scheduled)
-  for(const name of ['car','engine']){
-   const p=pose[name],old=previous.stock[name]
-   score+=railLength(p,old)+22*(1-p.ux*old.ux-p.uy*old.uy)
-  }
-  if(score<best){best=score;join=q}
+function routeTargets(stops,vertices,{section,leg,straightIn,approach}){
+ const via=section.map(k=>({p:vertices.get(k.x+','+k.y),original:k.stop}))
+ if(via.some(v=>!v.p))return
+ for(let i=0;i<via.length-1;i++){
+  via[i].next=via[i+1].p
+  if(i)via[i].radius=section[i].radius
  }
- consider(Math.max(low,Math.min(previous.d,high)))
- if(best<.0001)return join
- for(let q=low;q<high;q+=6)consider(q)
- consider(high)
- const near=join
- for(let q=Math.max(low,near-6);q<=Math.min(high,near+6);q+=.5)consider(q)
- return join
+ const front=[],tail=[]
+ // A stop on the protected part of the track can still be visited there.
+ // A relocated stop must be reached before or after it, never on a second
+ // visit at the same coordinates on the wrong side of the current train.
+ for(let stop=leg;stop>=0;stop--){
+  const same=via.find(v=>v.original===stop&&v.p===stops[stop])
+  if(!front.length&&same)same.stop=stop
+  else front.unshift({p:stops[stop],stop})
+ }
+ for(let stop=leg+1;stop<4;stop++){
+  const same=via.find(v=>v.original===stop&&v.p===stops[stop])
+  if(!tail.length&&same)same.stop=stop
+  else tail.push({p:stops[stop],stop})
+ }
+ if(straightIn&&front.length)via[0].radius=0
+ if(approach&&tail.length&&tail.at(-1).stop===3){
+  const near=vertices.get(approach.x+','+approach.y)
+  const previous=tail.at(-2)??via.at(-1)
+  if(near&&previous.p!==near)tail.splice(-1,0,{p:near,next:stops[3]})
+ }
+ return [...front,...via,...tail]
+}
+
+// Midpoints lie on straight rail, beyond even the broadest fillets. A
+// midpoint is therefore an exact linear reference across a layout change.
+function edgeDistance(line,i){
+ const a=line.knots[i],b=line.knots[i+1]
+ if(!i)return railLength(a,b)/2
+ // Follow the sampled arc to the outgoing tangent, not its chord.
+ const corner=line.points.findIndex(p=>p.distance===a.distance)
+ const tangent=line.points[corner+(a.radius?8:0)]
+ return tangent.distance+railLength(a,b)/2-railLength(a,tangent)
+}
+
+function positionOn(line,section,offset,leg,stock){
+ for(let i=0;i+section.length<=line.knots.length;i++){
+  if(!section.every((q,j)=>q.x===line.knots[i+j].x&&q.y===line.knots[i+j].y))continue
+  const d=edgeDistance(line,i)+offset
+  if(d<line.marks[leg]-.00001||d>line.marks[leg+1]+.00001)continue
+  if(sameTrain(stock,rollingStock(line,d)))return d
+ }
+}
+export function sameTrain(stock,other){
+ for(const name of ['car','engine']){
+  const a=stock[name],b=other[name]
+  if(railLength(a,b)>.00001||Math.hypot(a.ux-b.ux,a.uy-b.uy)>1e-6)return false
+ }
+ return true
+}
+
+export function rerouteRail(s,current,train){
+ const base=planRail(s)
+ const {knots,marks}=current,{d,stock}=train
+ const leg=train.leg===3?(d>=marks[2]?2:d>=marks[1]?1:0):train.leg
+ // The coupling is affected by bends up to 170 units either side of
+ // d+47, beyond both axles. Anchor through those switches as well.
+ let left=0,right=knots.length-1
+ while(left+1<right&&knots[left+1].distance<d-130)left++
+ while(right>left+1&&knots[right-1].distance>d+225)right--
+ const section=knots.slice(left,right+1)
+ const offset=d-edgeDistance(current,left)
+ function accept(line){
+  if(!line)return
+  const q=positionOn(line,section,offset,leg,stock)
+  if(q==null)return
+  return {line,d:q,base}
+ }
+ const direct=accept(base)
+ if(direct)return direct
+ const lock={section,leg,straightIn:left===0&&d<=130}
+ // Prefer the normal quay approach. As soon as the engine and wagon are
+ // both parked there, the line behind them can be shortened for the return.
+ return accept(planRail(s,{...lock,approach:base.knots.at(-2)}))||accept(planRail(s,lock))
 }

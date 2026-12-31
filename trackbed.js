@@ -1,6 +1,6 @@
 // Lay out the sleepers and the gauge on the unprojected ground. The camera
 // then foreshortens the whole bed, including the stones between the rails.
-import {railSlope,gauge} from './railway.js?v=080'
+import {railSlope,gauge} from './railway.js?v=081'
 const bedSlope=railSlope
 const halfGauge=gauge/2
 const bedRoutes=new WeakMap()
