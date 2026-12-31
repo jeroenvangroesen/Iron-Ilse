@@ -1,5 +1,20 @@
 import {cells} from './rules.js'
 
+// Scene time starts when the village becomes visible. A house order has
+// its own clock, which keeps running when the player leaves or reloads.
+const cartStart=new WeakMap()
+export function cartTrip(village,shipment,now,covered=false){
+ if(shipment!=null)cartStart.set(village,shipment)
+ else if(covered||!cartStart.has(village))cartStart.set(village,now)
+ const elapsed=Math.max(0,now-cartStart.get(village))%20000/1000
+ // Wait until unloading has finished before turning around.
+ const leg=elapsed<10?0:elapsed<14.65?1:elapsed<17?2:3
+ const start=[3.6,10,14.65,17][leg],end=[7,14,17,20][leg]
+ const progress=Math.max(0,Math.min(1,(elapsed-start)/(end-start)))
+ const cargo=elapsed>=3.6&&elapsed<7?1:elapsed>=10&&elapsed<14?2:0
+ return {elapsed,leg,progress,cargo}
+}
+
 // In plot coordinates each isometric footprint is an axis-aligned square.
 // Leave a narrow continuous walkway between adjoining plots.
 const radius=.92

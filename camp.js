@@ -44,7 +44,7 @@ export function drawCamp(g,images,w,h,d,t,army,stone){
  const width=Math.max(w,h*1.5)
  g.drawImage(images[13],(w-width)/2,0,width,h)
  const size=Math.min(h*(tall?.15:.213),w*(tall?.215:.108))
- const base=tall?.817:.743
+ const base=tall?Math.min(.79,1-126/h-size*.41/h):Math.min(.743,1-68/h-size*.41/h)
  for(let row=0;row<2;row++){
   const origin=tall?w*.235:w*.125
   const x=row?w-origin:origin
