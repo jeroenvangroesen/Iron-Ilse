@@ -1,3 +1,4 @@
+import {planRail} from './railway.js'
 import {activeShip,railSites,railClock,freightCount,vessels,launchShip,buildTime,family,population,wallEdges,pay} from './rules.js'
 import {islands,factions,discoveries,researchPrice,learn,fortify,edgeCost,sampleVillage,reach,createBattle,stepBattle,bombard,settle} from './campaign.js'
 import {soldier,drawCamp,villageSoldier} from './camp.js'
@@ -5,7 +6,7 @@ import {walkingRoute,walk} from './walking.js'
 import {units,graduate,output,workplace,finishTestBuild,plots,plotCount,islandScale,harborAtScale,capacity,train,housing,fresh,unlocked,requirement,duration,cells,advance,rates,free,names,resources,cap,order,price} from './rules.js'
 import {save,load,parse} from './storage.js'
 const $=q=>document.querySelector(q), canvas=$('canvas'),ctx=canvas.getContext('2d'),panel=$('section')
-const release='0.6.5'
+const release='0.6.6'
 let sandbox=false,originalVillage,wallTool='wall',campaign=null,worldButtons=[],lastStep=0,weather=0,soundOn=false,ambient
 let tracking=false,railMap
 let testing=true
@@ -519,6 +520,7 @@ function frame(t){
   ctx.beginPath();const loc=cells[selected.cell];ctx.arc(loc.x,loc.y,reach(selected),0,Math.PI*2);ctx.fillStyle='#ffcb4426';ctx.fill();ctx.strokeStyle='#ffdc79';ctx.lineWidth=2;ctx.stroke()
  }
  hits=(demo||s.buildings).map(b=>({...cells[b.cell],b,size:b.type?154:190})).sort((a,b)=>a.y-b.y)
+ if(trainState)transport.push(...trainParts(trainState,t))
  const scene=demo?hits:[...hits,...transport,...residents(t)].sort((a,b)=>a.y-b.y)
  for(const item of scene){
  if(item.draw){item.draw();continue}
@@ -541,7 +543,6 @@ function frame(t){
  ctx.strokeText(label,x,y+22);ctx.fillText(label,x,y+22)
  }
  }
- if(trainState)freightTrain(trainState,t)
  hits.reverse()
  if(!demo)ambience(t)
  if(tracking&&trainState)railCaption(trainState)
@@ -1194,54 +1195,42 @@ function terrainPad(b){
 function trackTrain(){
  close();note("");tracking=true;followWood=false;z=Math.min(1.85,w/340,(h-100)/174)
 }
-function linePath(stops){
- const obstacles=s.buildings.map(b=>cells[b.cell])
- const points=[],marks=[0]
- let distance=0
- function add(p){
-  const prev=points.at(-1)
-  if(prev){
-   const len=Math.hypot(p.x-prev.x,p.y-prev.y)
-   if(len<.1)return
-   distance+=len
-  }
-  points.push({...p,distance})
- }
- for(let i=1;i<stops.length;i++){
-  walkingRoute(stops[i-1],stops[i],obstacles).forEach(add)
-  marks.push(distance)
- }
- add({x:stops[3].x+145,y:stops[3].y})
- function at(d){
-  const i=points.findIndex(p=>p.distance>=d)
-  if(i<=0)return i===0?points[0]:points.at(-1)
-  const a=points[i-1],b=points[i],f=(d-a.distance)/(b.distance-a.distance)
-  return {x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f}
- }
- return {marks,at,points,stops}
-}
 function trainPosition(){
  const sites=railSites(s)
  const key=[s.land,...s.buildings.map(b=>b.cell),...sites.map(b=>b.cell)].join('/')
- if(key!==railMap?.key){
-  const dock=harborAtScale(islandScale(s.land))
-  const stops=sites.map(b=>({x:cells[b.cell].x,y:cells[b.cell].y+60}))
-  stops.push({x:dock.x-212,y:dock.y-64})
-  railMap={key,...linePath(stops)}
+ if(key!==railMap?.key||railMap.owner!==s){
+  const previous=railMap?.owner===s?railMap.last:null
+  railMap={key,owner:s,...planRail(s),previous}
  }
  const a=railClock(s,Date.now()),{marks,at}=railMap
  const stop=a<8?0:a<13?-1:a<15?1:a<20?-1:a<22?2:a<29?-1:a<33?3:-1
  const leg=a<13?0:a<20?1:a<29?2:3
  const f=clamp((a-[8,15,22,33][leg])/[5,5,7,11][leg],0,1)
- const d=marks[leg]+(marks[(leg+1)%4]-marks[leg])*f*f*(3-2*f)
- return {a,stop,leg,d,p:at(d),load:freightCount(a)}
+ const start=marks[leg],end=marks[(leg+1)%4],progress=f*f*(3-2*f)
+ let d=start+(end-start)*progress
+ // During a relocation join the closest safe point on the new leg, then
+ // cover its remaining length in time for the scheduled unloading.
+ const old=railMap.previous
+ if(old&&old.leg===leg&&stop<0&&old.stop<0&&a>=old.a){
+  if(old.join===undefined){
+   let best=Infinity
+   for(let q=Math.min(start,end);q<=Math.max(start,end);q+=4){
+    const loc=at(q),score=Math.hypot(loc.x-old.p.x,loc.y-old.p.y)+.02*Math.abs(q-d)
+    if(score<best){best=score;old.join=q}
+   }
+   old.progress=progress
+  }
+  d=old.join+(end-old.join)*(progress-old.progress)/Math.max(1e-8,1-old.progress)
+ }else railMap.previous=null
+ return railMap.last={a,stop,leg,d,p:at(d),load:freightCount(a)}
+
 }
 function tracks(){
  ctx.save();ctx.lineJoin='round';ctx.lineCap='round'
  const {points}=railMap
  const quay=railMap.stops[3]
- ctx.save();ctx.translate(quay.x-22,quay.y-6);ctx.rotate(.31)
- for(let i=0;i<206;i+=8){
+ ctx.save();ctx.translate(quay.x-22,quay.y-6);ctx.rotate(Math.atan2(railMap.dock.y-quay.y,railMap.dock.x-quay.x))
+ for(let i=0;i<railMap.dock.x-quay.x+24;i+=8){
   ctx.fillStyle=i%16?'#8f592d':'#ac7541'
   ctx.fillRect(i,0,8,27)
   ctx.fillStyle='#604020';ctx.fillRect(i,24,8,4)
@@ -1277,28 +1266,41 @@ function lift(stop,a){
  ironBundle(hookX,hookY)
  ctx.restore()
 }
-function freightTrain(state,t){
- const {a,p,d:distanceOnTrack,load,stop,leg}=state,{at}=railMap
- ctx.save()
- // The flatbed and engine follow the track separately on bends.
- const engine=at(distanceOnTrack+78),dir=engine.x<p.x?-1:1
- ctx.strokeStyle='#392b1b';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(p.x,p.y-6);ctx.lineTo(engine.x,engine.y-6);ctx.stroke()
- ctx.save();ctx.translate(engine.x,engine.y);ctx.scale(dir,1)
- oval(0,0,56,6,'#26190788')
- ctx.drawImage(images[21],415,0,1121,262,-54,-26,112,27)
- for(let i=0;i<9;i++){
-  const f=(t*.7+i/9)%1
-  ctx.globalAlpha=(1-f)*.55
-  oval(39-36*f,-25-42*f,3+9*f,3+8*f,'#d7cdb8')
+function trainParts({p,d:distance,load,stop,a},t){
+ const {at}=railMap
+ // Each vehicle has its own pair of bogies. Project its length onto the
+ // track tangent while keeping the boiler and chimney upright.
+ function vehicle(offset,half,paint){
+  const pos=at(distance+offset),rear=at(distance+offset-half),front=at(distance+offset+half)
+  const dx=(front.x-rear.x)/(2*half),dy=(front.y-rear.y)/(2*half)
+  return {...pos,draw(){
+   ctx.save();ctx.translate(pos.x,pos.y)
+   ctx.transform((dx<0?-1:1)*Math.max(.34,Math.abs(dx)),dy,0,1,0,0)
+   paint()
+   ctx.restore()
+  }}
  }
- ctx.restore()
- ctx.save();ctx.translate(p.x,p.y)
- oval(0,0,34,4,'#30190877')
- ctx.drawImage(images[21],0,160,410,96,-33,-14,66,15)
- for(let i=0;i<load-(stop>0?1:0);i++)ironBundle((i%3-1)*19,-12-(i===3?12:0))
- ctx.restore()
- if(stop>=0)lift(stop,a)
- ctx.restore()
+ const wagon=vehicle(0,30,()=>{
+  oval(0,0,34,4,'#30190877')
+  ctx.drawImage(images[21],0,160,410,96,-33,-14,66,15)
+  for(let i=0;i<load-(stop>0?1:0);i++)ironBundle((i%3-1)*19,-12-(i===3?12:0))
+ })
+ const tender=vehicle(48,15,()=>{
+  oval(0,0,16,4,'#26190788')
+  ctx.drawImage(images[21],415,0,300,262,-16,-26,32,27)
+ })
+ const engine=vehicle(104,38,()=>{
+  oval(0,0,41,5,'#26190788')
+  ctx.drawImage(images[21],715,0,821,262,-42,-26,84,27)
+  for(let i=0;i<9;i++){
+   const f=(t*.7+i/9)%1
+   ctx.globalAlpha=(1-f)*.55
+   oval(25-36*f,-25-42*f,3+9*f,3+8*f,'#d7cdb8')
+  }
+ })
+ const parts=[wagon,tender,engine]
+ if(stop>=0)parts.push({y:p.y+1,draw:()=>lift(stop,a)})
+ return parts
 }
 function railCaption({leg,load,stop}){
  ctx.save()
